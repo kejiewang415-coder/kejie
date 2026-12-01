@@ -5,7 +5,7 @@ Tested in Databricks CE's default cluster: Python 3 Spark 2.4.50 Scala 2.11
 
 ## Creating a Classification Model
 
-In this exercise, you will implement a regression model using *Logistic Regression* that uses features of a flight to **predict the value of the arrival delay** - how late or early it will arrive. ***Logistic Regression*** is to classify the prediction, that is, if the flight will be late or not.
+In this exercise, you will implement a regression model using *Logistic Regression* that uses features of a complant. ***Logistic Regression*** is to classify the prediction, that is, if the response will be yes or no timely.
 
 You should follow the steps below to build, train and test the model from the source data:
 
@@ -34,7 +34,7 @@ from pyspark.ml.classification import LogisticRegression
 from pyspark.ml.feature import VectorAssembler
 
 """### TODO 0: Load Source Data by replacing the following cell with the code of the example notebook
-The data for this exercise is provided as a CSV file containing details of flights. The data includes specific characteristics (or *features*) for each flight, as well as a *label* column indicating how many minutes late or early the flight arrived.
+The data for this exercise is provided as a CSV file containing details of complants. The data includes specific characteristics (or *features*) for each complant, as well as a *label* column indicating  the timely response is yes or no.
 
 You will load this data into a DataFrame and display it.
 """
@@ -80,10 +80,10 @@ display(df)
 
 ### TODO 1: follow the direction to read your table after upload it to Data at the left frame
 ### NOTE: See reference [[1](https://docs.databricks.com/user-guide/tables.html#create-a-table)]
-1. After flights.csv file is added to the data of the left frame, create a table using the UI, especially, "Upload File"
-1. Click "Create Table with UI > Preview Table" to view the table and Select the option as flights.csv has a header as the first row: __"First row is header"__
-1. Change the data type of the table columns as shown in flightSchema of the above cell
-1. When you click on __create table__ button, remember the table name, for example, _flights_csv_
+1. After complants.csv file is added to the data of the left frame, create a table using the UI, especially, "Upload File"
+1. Click "Create Table with UI > Preview Table" to view the table and Select the option as complants.csv has a header as the first row: __"First row is header"__
+1. Change the data type of the table columns as shown in complantsSchema of the above cell
+1. When you click on __create table__ button, remember the table name, for example, _complants_csv_
 """
 
 from pyspark.ml.linalg import Vectors
@@ -144,7 +144,7 @@ test_rows = test.count()
 print("Training Rows:", train_rows, " Testing Rows:", test_rows)
 
 """### Prepare the Training Data
-To train the regression model, you need a training data set that includes a vector of numeric features, and a label column. In this exercise, you will use the **VectorAssembler** class to transform the feature columns into a vector, and then rename the **ArrDelay** column to **label**.
+To train the regression model, you need a training data set that includes a vector of numeric features, and a label column. In this exercise, you will use the **FeatureHasher** class to transform the feature columns into a vector, and then rename the **Timely response?** column to **label**.
 """
 
 from pyspark.ml.feature import FeatureHasher
@@ -167,7 +167,7 @@ model = lr.fit(training)
 print("Model trained!")
 
 """### Prepare the Testing Data
-Now that you have a trained model, you can test it using the testing data you reserved previously. First, you need to prepare the testing data in the same way as you did the training data by transforming the feature columns into a vector. This time you'll rename the **ArrDelay** column to **trueLabel**.
+Now that you have a trained model, you can test it using the testing data you reserved previously. First, you need to prepare the testing data in the same way as you did the training data by transforming the feature columns into a vector. This time you'll rename the **Timely response?** column to **trueLabel**.
 """
 
 testing = assembler.transform(test).select(col("features"), col("Late").alias("trueLabel"))
@@ -211,6 +211,8 @@ metrics.show(truncate=False)
 evaluator = BinaryClassificationEvaluator(labelCol="trueLabel", rawPredictionCol="rawPrediction", metricName="areaUnderROC")
 auc = evaluator.evaluate(prediction)
 print("AUC = ", auc)
+
+"""### Use Cross Validation and TrainValidationSplit to evaluate data"""
 
 from pyspark.ml import Pipeline
 
@@ -273,4 +275,4 @@ metrics2.show(truncate=False)
 evaluator = BinaryClassificationEvaluator(labelCol="Late", rawPredictionCol="rawPrediction", metricName="areaUnderROC")
 auc = evaluator.evaluate(prediction)
 print("CV test AUC:", evaluator.evaluate(prediction))
-print("TVS test AUC:", evaluator.evaluate(prediction2))
+print("TVS test AUC:", evaluator.evaluate(
