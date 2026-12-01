@@ -275,4 +275,4 @@ metrics2.show(truncate=False)
 evaluator = BinaryClassificationEvaluator(labelCol="Late", rawPredictionCol="rawPrediction", metricName="areaUnderROC")
 auc = evaluator.evaluate(prediction)
 print("CV test AUC:", evaluator.evaluate(prediction))
-print("TVS test AUC:", evaluator.evaluate(
+print("TVB test AUC:", evaluator.evaluate(
