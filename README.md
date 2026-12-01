@@ -212,7 +212,7 @@ evaluator = BinaryClassificationEvaluator(labelCol="trueLabel", rawPredictionCol
 auc = evaluator.evaluate(prediction)
 print("AUC = ", auc)
 
-"""### Use Cross Validation and TrainValidationSplit to evaluate data"""
+### Use Cross Validation and TrainValidationSplit to evaluate data"""
 
 from pyspark.ml import Pipeline
 
