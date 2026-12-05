@@ -1,7 +1,5 @@
 ## CIS5560: Classification: Logic Regression in Spark ML
 
-### Jongwook Woo (jwoo5@calstatela.edu), revised on 03/27/2020, 03/20/2019, 03/21/2018
-Tested in Databricks CE's default cluster: Python 3 Spark 2.4.50 Scala 2.11
 
 ## Creating a Classification Model
 
