@@ -1,0 +1,390 @@
+{
+  "paragraphs": [
+    {
+      "title": "Start here",
+      "text": "%md\n# CFPB Decision Tree — Zeppelin Tutorial\n\nThis note combines the supplied `01_data_prep`, `03_decision_tree`, and `04_decision_tree_experiments` notebooks.\nIt covers the **Decision Tree contribution only**.\n\n**Execution status:** source converted and locally checked; not executed on a Zeppelin server.\nAll paragraphs start in READY state, with no copied Databricks results. Run them to generate Zeppelin results.\n\n1. Bind the note to the **spark** interpreter; Python paragraphs use **%spark.pyspark**.\n2. Use Spark 3.0+ with pandas and NumPy available to that interpreter.\n3. Prepare the same CFPB CSV snapshot, edit the next configuration paragraph, and run paragraphs in order.\n4. The baseline is followed by the original expanded-grid, temporal, scalability, and permutation experiments. These additional fits can be expensive on the full dataset.\n5. After a successful run, export the note from Zeppelin with its new results for submission.\n\nDo not rename an ipynb extension to json: this file uses Zeppelin's paragraph structure.",
+      "id": "20261219-100000_0001",
+      "config": {
+        "enabled": true,
+        "title": true,
+        "colWidth": 12,
+        "editorHide": false
+      },
+      "settings": {
+        "params": {},
+        "forms": {}
+      },
+      "status": "READY",
+      "progressUpdateIntervalMs": 500
+    },
+    {
+      "title": "Data and server preparation",
+      "text": "%md\n## Data\n\nUse the **original project snapshot** to reproduce the reported results.\nThe original saved run recorded **5,976,307,682 CSV bytes**; file size is a diagnostic, not a content-identity check.\n\n- Official source: https://www.consumerfinance.gov/data-research/consumer-complaints/\n- Current downloadable CSV ZIP: https://files.consumerfinance.gov/ccdb/complaints.csv.zip\n- The current export changes as the database updates; a new download may produce different row counts and metrics.\n\nFor a single-node Spark server, place `complaints.csv` or `complaints.csv.zip` in `~/cfpb_project/`.\nThe ZIP will be streamed to CSV if the CSV is missing. Allow space for the uncompressed dataset and Spark temporary files.\n\nFor multiple Spark workers, set `CSV_INPUT` to an **uncompressed CSV URI accessible to all workers**, for example `hdfs:///datasets/cfpb/complaints.csv`.\nA driver-local file is suitable only when every executor can access that same file.\nOutputs are small files written on the **driver** under `OUTPUT_DIR`.",
+      "id": "20261219-100000_0002",
+      "config": {
+        "enabled": true,
+        "title": true,
+        "colWidth": 12,
+        "editorHide": false
+      },
+      "settings": {
+        "params": {},
+        "forms": {}
+      },
+      "status": "READY",
+      "progressUpdateIntervalMs": 500
+    },
+    {
+      "title": "1. Configuration — edit server paths",
+      "text": "%spark.pyspark\nimport os, json, zipfile, shutil, time, platform, io, csv, html\nfrom urllib.parse import urlparse, unquote\nimport pandas as pd\nimport numpy as np\nfrom pyspark.sql import functions as F\nfrom pyspark import StorageLevel\n\n# Edit these paths for the Zeppelin server (not your laptop).\nPROJECT_DIR = os.path.expanduser(os.environ.get(\"CFPB_PROJECT_DIR\", \"~/cfpb_project\"))\nCSV_INPUT = os.environ.get(\"CFPB_CSV_PATH\", os.path.join(PROJECT_DIR, \"complaints.csv\"))\nZIP_INPUT = os.environ.get(\"CFPB_ZIP_PATH\", os.path.join(PROJECT_DIR, \"complaints.csv.zip\"))\nOUTPUT_DIR = os.path.expanduser(os.environ.get(\"CFPB_OUTPUT_DIR\", os.path.join(PROJECT_DIR, \"zeppelin_outputs\")))\nfolder = os.path.join(OUTPUT_DIR, \"\")\nos.makedirs(folder, exist_ok=True)\nSEED = 42\n\n# Use Zeppelin's existing SparkSession; do not create a separate SparkContext.\nif \"spark\" not in globals():\n    from pyspark.sql import SparkSession\n    spark = SparkSession.builder.getOrCreate()\nif int(spark.version.split(\".\")[0]) < 3:\n    raise RuntimeError(\"This tutorial requires Spark 3.0 or newer.\")\n\ndef display(value):\n    \"\"\"Render Spark and pandas tables without Databricks display().\"\"\"\n    if isinstance(value, pd.DataFrame):\n        table = value\n        if table.index.name is not None or not isinstance(table.index, pd.RangeIndex):\n            table = table.reset_index()\n        # Flatten embedded separators so each record occupies one Zeppelin table row.\n        header = [str(c).replace(\"\\t\", \" \").replace(\"\\n\", \" \") for c in table.columns]\n        lines = [\"\\t\".join(header)]\n        for row in table.itertuples(index=False, name=None):\n            lines.append(\"\\t\".join(\"\" if pd.isna(v) else str(v).replace(\"\\t\", \" \").replace(\"\\r\", \" \").replace(\"\\n\", \" \") for v in row))\n        print(\"%table\\n\" + \"\\n\".join(lines))\n    elif hasattr(value, \"_jdf\"):\n        z.show(value)\n    else:\n        print(value)\n\ndef show_bar_chart(rows, label_key, value_key, title):\n    \"\"\"Small, exact SVG chart for the current run; values remain in the tables.\"\"\"\n    rows = list(rows)\n    if not rows:\n        return\n    vals = [float(r[value_key]) for r in rows]\n    lo, hi = min(0.0, min(vals)), max(0.0, max(vals))\n    span = hi - lo or 1.0\n    x_start, plot_width = 180.0, 440.0\n    zero = x_start + (0.0 - lo) / span * plot_width\n    height = 56 + 32 * len(rows)\n    parts = ['<svg xmlns=\"http://www.w3.org/2000/svg\" role=\"img\" aria-label=\"' + html.escape(title, quote=True) + '\" viewBox=\"0 0 760 ' + str(height) + '\" style=\"width:100%;max-width:900px;background:white\">',\n             '<text x=\"12\" y=\"22\" font-size=\"16\" fill=\"#142d46\">' + html.escape(title) + '</text>',\n             '<line x1=\"' + str(zero) + '\" x2=\"' + str(zero) + '\" y1=\"34\" y2=\"' + str(height-10) + '\" stroke=\"#9aa9b7\"/>']\n    for i, row in enumerate(rows):\n        value = float(row[value_key])\n        y = 42 + 32 * i\n        end = x_start + (value - lo) / span * plot_width\n        left, width = min(zero, end), abs(end-zero)\n        color = \"#187f88\" if value >= 0 else \"#b88024\"\n        parts.append('<text x=\"12\" y=\"' + str(y+16) + '\" font-size=\"13\" fill=\"#142d46\">' + html.escape(str(row[label_key])) + '</text>')\n        parts.append('<rect x=\"' + str(left) + '\" y=\"' + str(y) + '\" width=\"' + str(width) + '\" height=\"22\" fill=\"' + color + '\"/>')\n        parts.append('<text x=\"638\" y=\"' + str(y+16) + '\" font-size=\"13\" fill=\"#142d46\">' + format(value, \".4f\") + '</text>')\n    parts.append(\"</svg>\")\n    print(\"%html\\n\" + \"\".join(parts))\n\nprint(\"Spark:\", spark.version, \"Python:\", platform.python_version())\nprint(\"CSV input:\", CSV_INPUT)\nprint(\"Results directory:\", folder)\nprint(\"Original Databricks outputs have not been copied into this note.\")\n",
+      "id": "20261219-100000_0003",
+      "config": {
+        "enabled": true,
+        "title": true,
+        "colWidth": 12,
+        "editorHide": false
+      },
+      "settings": {
+        "params": {},
+        "forms": {}
+      },
+      "status": "READY",
+      "progressUpdateIntervalMs": 500
+    },
+    {
+      "title": "2. Prepare the common data",
+      "text": "%md\n## Data preparation\nThe target is **late response = 1**, timely response = 0.\nDuplicates are removed by Complaint ID; missing category values become Unknown.\nSeven categorical features are retained. A deterministic Complaint-ID hash split assigns buckets 0–7 to training and 8–9 to test.\nData remain Spark DataFrames; no Unity Catalog or Delta Lake installation is required.",
+      "id": "20261219-100000_0004",
+      "config": {
+        "enabled": true,
+        "title": true,
+        "colWidth": 12,
+        "editorHide": false
+      },
+      "settings": {
+        "params": {},
+        "forms": {}
+      },
+      "status": "READY",
+      "progressUpdateIntervalMs": 500
+    },
+    {
+      "title": "2. Data loading, cleaning and ID-hash split",
+      "text": "%spark.pyspark\nparsed_input = urlparse(CSV_INPUT)\nis_local = parsed_input.scheme in (\"\", \"file\")\nif is_local:\n    csv_path = os.path.expanduser(unquote(parsed_input.path) if parsed_input.scheme == \"file\" else CSV_INPUT)\n    if not os.path.isfile(csv_path):\n        if not os.path.isfile(ZIP_INPUT):\n            raise FileNotFoundError(\"Place the original complaints.csv or complaints.csv.zip on the Zeppelin server and edit CSV_INPUT / ZIP_INPUT in the configuration paragraph.\")\n        os.makedirs(os.path.dirname(os.path.abspath(csv_path)), exist_ok=True)\n        with zipfile.ZipFile(ZIP_INPUT) as archive:\n            members = [name for name in archive.namelist() if name.rsplit(\"/\", 1)[-1] == \"complaints.csv\"]\n            if len(members) != 1:\n                raise ValueError(\"Expected exactly one complaints.csv member in the archive.\")\n            with archive.open(members[0]) as incoming, open(csv_path, \"wb\") as target:\n                shutil.copyfileobj(incoming, target, length=8 * 1024 * 1024)\n    source_bytes = os.path.getsize(csv_path)\n    # file: makes local-filesystem use explicit even when a cluster has default HDFS.\n    csv_read_path = os.path.abspath(csv_path).replace(\"\\\\\", \"/\")\n    csv_read_path = \"file://\" + (\"\" if csv_read_path.startswith(\"/\") else \"/\") + csv_read_path\nelse:\n    csv_path = CSV_INPUT\n    csv_read_path = CSV_INPUT\n    try:\n        hadoop_path = spark._jvm.org.apache.hadoop.fs.Path(csv_path)\n        hadoop_fs = hadoop_path.getFileSystem(spark._jsc.hadoopConfiguration())\n        source_bytes = int(hadoop_fs.getFileStatus(hadoop_path).getLen())\n    except Exception:\n        source_bytes = None\n\ncategories = ['product', 'sub_product', 'issue', 'sub_issue', 'company', 'state', 'submitted_via']\nrename = {'Complaint ID': 'complaint_id', 'Product': 'product', 'Sub-product': 'sub_product',\n          'Issue': 'issue', 'Sub-issue': 'sub_issue', 'Company': 'company', 'State': 'state',\n          'Submitted via': 'submitted_via'}\nraw = spark.read.options(header=True, inferSchema=False, multiLine=True,\n                         quote='\"', escape='\"', mode='FAILFAST').csv(csv_read_path)\nmissing_columns = sorted(set(rename).union({'Timely response?', 'Date received'}) - set(raw.columns))\nif missing_columns:\n    raise ValueError(\"Missing required CFPB columns: \" + \", \".join(missing_columns))\n\n# Same cleaning, seven features, label and ID-hash split as 01_data_prep.\ncleaned = raw.select(*[F.col(k).alias(v) for k, v in rename.items()],\n    F.lower(F.trim(F.col('Timely response?'))).alias('response'),\n    F.to_date('Date received', 'yyyy-MM-dd').alias('date_received'))\ncleaned = cleaned.filter(F.col('response').isin('yes', 'no')).filter(F.col('complaint_id').isNotNull())\ncleaned = cleaned.dropDuplicates(['complaint_id'])\ncleaned = cleaned.withColumn('label', F.when(F.col('response') == 'no', 1.0).otherwise(0.0)).drop('response')\ncleaned = cleaned.fillna('Unknown', subset=categories)\nfor c in categories:\n    cleaned = cleaned.withColumn(c, F.when(F.trim(F.col(c)) == '', 'Unknown').otherwise(F.col(c)))\ncleaned = cleaned.withColumn('split_bucket', F.pmod(F.xxhash64('complaint_id', F.lit(SEED)), F.lit(10)))\n# Standard Spark cache replaces the Databricks Unity Catalog / Delta table.\ndata = cleaned.persist(StorageLevel.MEMORY_AND_DISK)\ndf = data\ntrain = data.filter('split_bucket < 8').drop('split_bucket')\ntest = data.filter('split_bucket >= 8').drop('split_bucket')\nsplit_counts = data.groupBy('split_bucket', 'label').count().orderBy('split_bucket', 'label')\ndisplay(split_counts)\ncounts = split_counts.collect()\ntrain_n = sum(r['count'] for r in counts if r.split_bucket < 8)\ntest_n = sum(r['count'] for r in counts if r.split_bucket >= 8)\nif not train_n or not test_n:\n    raise ValueError(\"The ID-hash split needs non-empty training and test partitions.\")\ntrain_labels = {float(r.label) for r in counts if r.split_bucket < 8 and r['count'] > 0}\ntest_labels = {float(r.label) for r in counts if r.split_bucket >= 8 and r['count'] > 0}\nif train_labels != {0.0, 1.0} or test_labels != {0.0, 1.0}:\n    raise ValueError(\"Both labels are required in the training and test partitions.\")\nraw_n = raw.count()\ntry:\n    driver_ram = round(os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES') / 1024**3, 2)\nexcept (AttributeError, ValueError, OSError):\n    driver_ram = None\nmanifest = dict(source_path=csv_path, source_bytes=source_bytes,\n    source_GB=source_bytes/1e9 if source_bytes is not None else None,\n    source_GiB=source_bytes/1024**3 if source_bytes is not None else None,\n    raw_rows=raw_n, cleaned_rows=train_n+test_n, train_rows=train_n, test_rows=test_n,\n    seed=SEED, positive_class='1 = late response (No)', features=categories,\n    storage='standard Spark DataFrame persisted with MEMORY_AND_DISK',\n    split='pmod(xxhash64(complaint_id, lit(42)), 10): <8 train; >=8 test',\n    spark=spark.version, python=platform.python_version(),\n    driver_cores=os.cpu_count(), driver_RAM_GiB=driver_ram,\n    hardware_scope='Driver process/host only; does not establish executor allocation',\n    execution_environment='Apache Zeppelin: values generated by the current run')\nwith open(folder + 'shared_data_manifest.json', 'w') as out:\n    json.dump(manifest, out, indent=2)\nprint(json.dumps(manifest, indent=2))\nif source_bytes is not None and source_bytes != 5976307682:\n    print(\"NOTE: input byte count differs from the saved Databricks snapshot; rerun metrics may differ.\")\nprint('Other models need the same snapshot, label, features and ID-hash split for a controlled comparison.')\n",
+      "id": "20261219-100000_0005",
+      "config": {
+        "enabled": true,
+        "title": true,
+        "colWidth": 12,
+        "editorHide": false
+      },
+      "settings": {
+        "params": {},
+        "forms": {}
+      },
+      "status": "READY",
+      "progressUpdateIntervalMs": 500
+    },
+    {
+      "title": "3. Baseline CV and TrainValidationSplit",
+      "text": "%md\n## Original Decision Tree baseline\n\nKeep the original grids and model settings:\n- Pipeline: StringIndexer → VectorAssembler → DecisionTreeClassifier.\n- maxDepth: 4 or 6; minInstancesPerNode: 20.\n- Three-fold CrossValidator and TrainValidationSplit (trainRatio = 0.8), seed 42.\n- Select with ROC AUC; report class-1 precision, recall, F1, accuracy, ROC AUC, PR AUC, fit/tuning time and evaluation time.\n\nThe test partition does not fit the encoders or select the grid parameters. Results and timings below are recalculated on the current server.",
+      "id": "20261219-100000_0006",
+      "config": {
+        "enabled": true,
+        "title": true,
+        "colWidth": 12,
+        "editorHide": false
+      },
+      "settings": {
+        "params": {},
+        "forms": {}
+      },
+      "status": "READY",
+      "progressUpdateIntervalMs": 500
+    },
+    {
+      "title": "3. Fit and evaluate baseline models",
+      "text": "%spark.pyspark\nimport time\nfrom pyspark.ml import Pipeline\nfrom pyspark.ml.feature import StringIndexer, VectorAssembler\nfrom pyspark.ml.classification import DecisionTreeClassifier\nfrom pyspark.ml.evaluation import BinaryClassificationEvaluator\nfrom pyspark.ml.tuning import CrossValidator, TrainValidationSplit, ParamGridBuilder\nimport os\n# Pipeline is refitted within each fold, so test data do not fit the encoders.\nindexed = [c + \"_idx\" for c in categories]\nindexer = StringIndexer(inputCols=categories, outputCols=indexed, handleInvalid=\"keep\")\nassembler = VectorAssembler(inputCols=indexed, outputCol=\"features\")\ncardinalities = train.agg(*[F.countDistinct(c).alias(c) for c in categories]).first().asDict()\nmax_bins = max(32, max(cardinalities.values()) + 2)\nprint(\"Training category counts:\", cardinalities, \"maxBins:\", max_bins, flush=True)\ndt = DecisionTreeClassifier(labelCol=\"label\", featuresCol=\"features\", seed=42, minInstancesPerNode=20, maxBins=max_bins)\npipeline = Pipeline(stages=[indexer, assembler, dt])\ngrid = ParamGridBuilder().addGrid(dt.maxDepth, [4, 6]).build()\n# Positive class is 1 (not timely). Probability, not predicted class, is used for AUC.\nroc = BinaryClassificationEvaluator(labelCol=\"label\", rawPredictionCol=\"probability\", metricName=\"areaUnderROC\")\npr = BinaryClassificationEvaluator(labelCol=\"label\", rawPredictionCol=\"probability\", metricName=\"areaUnderPR\")\ncv = CrossValidator(estimator=pipeline, estimatorParamMaps=grid, evaluator=roc, numFolds=3, seed=42, parallelism=1)\ntvs = TrainValidationSplit(estimator=pipeline, estimatorParamMaps=grid, evaluator=roc, trainRatio=0.8, seed=42, parallelism=1)\nresults = []\nmodels = {}\nfor method, tuner in [(\"Cross Validation\", cv), (\"TrainValidationSplit\", tvs)]:\n    print(\"STARTING:\", method, flush=True)\n    fit_start = time.perf_counter()\n    tuned = tuner.fit(train)\n    fit_seconds = time.perf_counter() - fit_start\n    best = tuned.bestModel\n    models[method] = best\n    eval_start = time.perf_counter()\n    predicted = best.transform(test)\n    counts = {(float(r.label), float(r.prediction)): r[\"count\"] for r in predicted.groupBy(\"label\", \"prediction\").count().collect()}\n    tp = counts.get((1.0, 1.0), 0)\n    fp = counts.get((0.0, 1.0), 0)\n    fn = counts.get((1.0, 0.0), 0)\n    tn = counts.get((0.0, 0.0), 0)\n    precision = tp / (tp + fp) if tp + fp else 0.0\n    recall = tp / (tp + fn) if tp + fn else 0.0\n    f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0\n    auc = roc.evaluate(predicted)\n    auc_pr = pr.evaluate(predicted)\n    eval_seconds = time.perf_counter() - eval_start\n    row = {\"Model\": \"Decision Tree\", \"Method\": method, \"Precision_class1\": float(precision), \"Recall_class1\": float(recall), \"F1_class1\": float(f1), \"ROC_AUC\": float(auc), \"PR_AUC\": float(auc_pr), \"Accuracy\": float((tp+tn)/(tp+tn+fp+fn)), \"Fit_and_tuning_seconds\": float(fit_seconds), \"Evaluation_seconds\": float(eval_seconds), \"Best_maxDepth\": int(best.stages[-1].getMaxDepth())}\n    results.append(row)\n    print(row, flush=True)\n    print(\"Confusion matrix counts: TP, FP, FN, TN =\", tp, fp, fn, tn)\n    print(\"Always-timely baseline accuracy:\", (tn+fp)/(tp+tn+fp+fn))\n    if method == \"Cross Validation\":\n        print(\"Mean validation ROC AUC by grid:\", list(zip([4, 6], tuned.avgMetrics)))\n    else:\n        print(\"Validation ROC AUC by grid:\", list(zip([4, 6], tuned.validationMetrics)))\n\nresult_df = spark.createDataFrame(results)\ndisplay(result_df.select(\"Model\", \"Method\", \"Precision_class1\", \"Recall_class1\", \"ROC_AUC\", \"PR_AUC\", \"F1_class1\", \"Accuracy\", \"Fit_and_tuning_seconds\", \"Evaluation_seconds\", \"Best_maxDepth\"))\nresult_df.toPandas().to_csv(folder + \"decision_tree_results.csv\", index=False)\n# Explain the CV model; the held-out test set is not used to tune parameters.\ncv_model = models[\"Cross Validation\"]\nweights = cv_model.stages[-1].featureImportances\nimportance = {c: float(weights[i]) for i, c in enumerate(categories)}\nimportance_df = spark.createDataFrame([(c, float(v)) for c, v in importance.items()], [\"Feature\", \"Tree_importance\"]).orderBy(F.desc(\"Tree_importance\"))\ndisplay(importance_df)\nimportance_df.toPandas().to_csv(folder + \"decision_tree_feature_importance.csv\", index=False)\nprint(\"Importance describes this fitted tree, not causal effects.\")\nprint(\"Results saved in:\", folder)\n\n",
+      "id": "20261219-100000_0007",
+      "config": {
+        "enabled": true,
+        "title": true,
+        "colWidth": 12,
+        "editorHide": false
+      },
+      "settings": {
+        "params": {},
+        "forms": {}
+      },
+      "status": "READY",
+      "progressUpdateIntervalMs": 500
+    },
+    {
+      "title": "3. Inspect the selected depths and rules",
+      "text": "%spark.pyspark\nprint('Both methods picked depth 6, so the refit final model is the same.' if all(m.stages[-1].getMaxDepth()==6 for m in models.values()) else 'Selected depths changed: inspect the results before updating slides.')\nfor method, model in models.items():\n    print(method)\n    model.transform(test).groupBy('label','prediction').count().orderBy('label','prediction').show()\nprint(models['Cross Validation'].stages[-1].toDebugString[:5000])\n",
+      "id": "20261219-100000_0008",
+      "config": {
+        "enabled": true,
+        "title": true,
+        "colWidth": 12,
+        "editorHide": false
+      },
+      "settings": {
+        "params": {},
+        "forms": {}
+      },
+      "status": "READY",
+      "progressUpdateIntervalMs": 500
+    },
+    {
+      "title": "3. Baseline tree feature importance chart",
+      "text": "%spark.pyspark\nrows = [r.asDict() for r in importance_df.collect()]\nshow_bar_chart(rows, \"Feature\", \"Tree_importance\", \"Baseline tree feature importance\")\nprint(\"Tree impurity importance is distinct from permutation PR-AUC importance.\")\n",
+      "id": "20261219-100000_0009",
+      "config": {
+        "enabled": true,
+        "title": true,
+        "colWidth": 12,
+        "editorHide": false
+      },
+      "settings": {
+        "params": {},
+        "forms": {}
+      },
+      "status": "READY",
+      "progressUpdateIntervalMs": 500
+    },
+    {
+      "title": "4. Improved model and diagnostics",
+      "text": "%md\n## Improvements and diagnostics\n\nThe following sections preserve the supplied 04 notebook's experimental logic.\nA separate validation split inside training is used for model and threshold selection. The original test partition is used only after selection.\n\n**Tuning scope:** top-200 company grouping and class weights are computed from dev_fit before its inner CV/TVS tuning. They are not refitted separately inside each inner fold. The outer dev_valid and test partitions remain separate from those preprocessing fits.\n\nThis conversion removes cross-notebook %run calls and Databricks filesystem workarounds. It does not claim that timings or metrics transfer across hardware.",
+      "id": "20261219-100000_0010",
+      "config": {
+        "enabled": true,
+        "title": true,
+        "colWidth": 12,
+        "editorHide": false
+      },
+      "settings": {
+        "params": {},
+        "forms": {}
+      },
+      "status": "READY",
+      "progressUpdateIntervalMs": 500
+    },
+    {
+      "title": "4. Helpers for weighted models and metrics",
+      "text": "%spark.pyspark\nimport json, time, os, re\nimport pandas as pd\nimport numpy as np\nfrom pyspark.sql import functions as F\nfrom pyspark.ml import Pipeline\nfrom pyspark.ml.feature import StringIndexer, VectorAssembler\nfrom pyspark.ml.classification import DecisionTreeClassifier\nfrom pyspark.ml.evaluation import BinaryClassificationEvaluator\nfrom pyspark.ml.tuning import CrossValidator, TrainValidationSplit, ParamGridBuilder\nfrom pyspark.ml.functions import vector_to_array\n\noutdir = folder + 'decision_tree_revision/'\nos.makedirs(outdir, exist_ok=True)\n\ndef save_rows(name, rows):\n    pd.DataFrame(rows).to_csv(outdir + name + '.csv', index=False)\n    print(name, flush=True)\n    display(pd.DataFrame(rows))\n\ndef group_companies(fit_data, *other_data):\n    top = [r.company for r in fit_data.groupBy('company').count().orderBy(F.desc('count'), F.asc('company')).limit(200).collect()]\n    def apply(x):\n        return x.withColumn('company', F.when(F.col('company').isin(top), F.col('company')).otherwise('__OTHER_COMPANY__'))\n    return [apply(x) for x in (fit_data,) + other_data], top\n\ndef with_weights(x):\n    r = x.agg(F.avg('label').alias('pos')).first()\n    pos = float(r.pos)\n    assert 0 < pos < 1, 'Both classes are required.'\n    return x.withColumn('w', F.when(F.col('label') == 1, 1-pos).otherwise(pos)), pos\n\ndef make_pipeline(x, weighted=False, depth=6, leaf=20):\n    idx = [c + '_idx' for c in categories]\n    cards = x.agg(*[F.countDistinct(c).alias(c) for c in categories]).first().asDict()\n    dt = DecisionTreeClassifier(labelCol='label', featuresCol='features', seed=42,\n        maxDepth=int(depth), minInstancesPerNode=int(leaf), maxBins=max(32, max(cards.values())+2))\n    if weighted:\n        dt = dt.setWeightCol('w')\n    pipe = Pipeline(stages=[StringIndexer(inputCols=categories, outputCols=idx, handleInvalid='keep'),\n        VectorAssembler(inputCols=idx, outputCol='features'), dt])\n    return pipe, dt\n\npr_eval = BinaryClassificationEvaluator(labelCol='label', rawPredictionCol='probability', metricName='areaUnderPR')\nroc_eval = BinaryClassificationEvaluator(labelCol='label', rawPredictionCol='probability', metricName='areaUnderROC')\n\ndef metrics(pred, threshold=0.5):\n    p = pred.withColumn('p1', vector_to_array('probability')[1])\n    q = F.col('p1') >= float(threshold)\n    r = p.agg(F.sum((q & (F.col('label') == 1)).cast('long')).alias('TP'),\n              F.sum((q & (F.col('label') == 0)).cast('long')).alias('FP'),\n              F.sum((~q & (F.col('label') == 1)).cast('long')).alias('FN'),\n              F.sum((~q & (F.col('label') == 0)).cast('long')).alias('TN')).first().asDict()\n    r = {k: int(v or 0) for k,v in r.items()}\n    tp, fp, fn, tn = (r[k] for k in ['TP','FP','FN','TN'])\n    pre, rec = tp/max(tp+fp, 1), tp/max(tp+fn, 1)\n    r.update(Threshold=float(threshold), Precision_class1=pre, Recall_class1=rec,\n             F1_class1=2*pre*rec/max(pre+rec, 1e-15), F2_class1=5*pre*rec/max(4*pre+rec,1e-15),\n             Accuracy=(tp+tn)/max(tp+fp+fn+tn,1), ROC_AUC=float(roc_eval.evaluate(p)), PR_AUC=float(pr_eval.evaluate(p)))\n    return r\n\ndef threshold_grid(pred):\n    # One aggregate job covers all thresholds; AUC does not depend on a cutoff.\n    p = pred.withColumn('p1', vector_to_array('probability')[1])\n    expr = []\n    levels = [0.1,0.2,0.3,0.5,0.7]\n    for i,t in enumerate(levels):\n        q = F.col('p1') >= t\n        for name, cond in [('tp',q & (F.col('label')==1)), ('fp',q & (F.col('label')==0)), ('fn',~q & (F.col('label')==1))]:\n            expr.append(F.sum(cond.cast('long')).alias(f'{name}{i}'))\n    r=p.agg(*expr).first().asDict()\n    rows=[]\n    for i,t in enumerate(levels):\n        tp,fp,fn=(int(r[f'{k}{i}'] or 0) for k in ['tp','fp','fn'])\n        pre,rec=tp/max(tp+fp,1),tp/max(tp+fn,1)\n        rows.append(dict(Threshold=t,TP=tp,FP=fp,FN=fn,Precision_class1=pre,Recall_class1=rec,\n            F2_class1=5*pre*rec/max(4*pre+rec,1e-15)))\n    return rows\n",
+      "id": "20261219-100000_0011",
+      "config": {
+        "enabled": true,
+        "title": true,
+        "colWidth": 12,
+        "editorHide": false
+      },
+      "settings": {
+        "params": {},
+        "forms": {}
+      },
+      "status": "READY",
+      "progressUpdateIntervalMs": 500
+    },
+    {
+      "title": "4. Baseline diagnostics",
+      "text": "%spark.pyspark\n# Keep baseline raw counts and complete readable rule text.\nbaseline_diagnostics=[]\nfor name, model in models.items():\n    row = dict(Experiment='original baseline', Method=name, **metrics(model.transform(test)))\n    baseline_diagnostics.append(row)\nsave_rows('baseline_confusion_matrix', baseline_diagnostics)\nbaseline_model=models['Cross Validation']\nrules=baseline_model.stages[-1].toDebugString\nwith open(outdir+'baseline_tree_rules.txt','w') as f: f.write(rules)\nindexer_model=baseline_model.stages[0]\nlabels_by_feature={c:list(v) for c,v in zip(categories,indexer_model.labelsArray)}\nwith open(outdir+'baseline_category_mapping.json','w') as f: json.dump(labels_by_feature,f,indent=2)\nprint('BASELINE TOP RULES\\n'+rules[:5000], flush=True)\n",
+      "id": "20261219-100000_0012",
+      "config": {
+        "enabled": true,
+        "title": true,
+        "colWidth": 12,
+        "editorHide": false
+      },
+      "settings": {
+        "params": {},
+        "forms": {}
+      },
+      "status": "READY",
+      "progressUpdateIntervalMs": 500
+    },
+    {
+      "title": "5. Weighted model selection",
+      "text": "%md\n## Weighted tree, grouped companies, expanded grid\n\nKeep the original grid: depths **4, 6, 8, 10, 12** and minimum leaf counts **1, 20, 100**.\nCV and TVS optimize PR AUC. The outer dev_valid partition selects the winner; the validation threshold grid selects the highest F2, with the original tie breaks.\nThe same frozen model then produces the reported test probabilities.",
+      "id": "20261219-100000_0013",
+      "config": {
+        "enabled": true,
+        "title": true,
+        "colWidth": 12,
+        "editorHide": false
+      },
+      "settings": {
+        "params": {},
+        "forms": {}
+      },
+      "status": "READY",
+      "progressUpdateIntervalMs": 500
+    },
+    {
+      "title": "5. Tune the improved tree and choose the threshold",
+      "text": "%spark.pyspark\n# Threshold validation remains outside BOTH CV and TVS candidate selection.\ninner=train.withColumn('_v',F.pmod(F.xxhash64('complaint_id',F.lit(314159)),F.lit(10)))\ndev_fit=inner.filter('_v < 8').drop('_v')\ndev_valid=inner.filter('_v >= 8').drop('_v')\n(grouped_fit, grouped_valid, grouped_test), top200 = group_companies(dev_fit,dev_valid,test)\nweighted_fit, pos = with_weights(grouped_fit)\nwith open(outdir+'improved_top200_companies.json','w') as f: json.dump(top200,f,indent=2)\nprint('DEV FIT / VALID:',dev_fit.count(),dev_valid.count(),'positive prevalence:',pos,flush=True)\nimproved_pipe, improved_dt=make_pipeline(weighted_fit,weighted=True)\ngrid=ParamGridBuilder().addGrid(improved_dt.maxDepth,[4,6,8,10,12]).addGrid(improved_dt.minInstancesPerNode,[1,20,100]).build()\nchoices=[]\ncandidate_models={}\nfor method, tuner in [\n    ('CV',CrossValidator(estimator=improved_pipe,estimatorParamMaps=grid,evaluator=pr_eval,numFolds=3,seed=42,parallelism=1)),\n    ('TVS',TrainValidationSplit(estimator=improved_pipe,estimatorParamMaps=grid,evaluator=pr_eval,trainRatio=0.8,seed=42,parallelism=1))]:\n    print('START expanded weighted grouped grid',method,flush=True)\n    started=time.perf_counter()\n    tuned=tuner.fit(weighted_fit)\n    seconds=time.perf_counter()-started\n    candidate_models[method]=tuned.bestModel\n    scores=tuned.avgMetrics if method=='CV' else tuned.validationMetrics\n    save_rows('grid_'+method,[dict(maxDepth=int(g[improved_dt.maxDepth]),minInstancesPerNode=int(g[improved_dt.minInstancesPerNode]),\n        validation_PR_AUC=float(v)) for g,v in zip(grid,scores)])\n    validation=tuned.bestModel.transform(grouped_valid)\n    row=dict(Method=method,Fit_and_tuning_seconds=seconds,Selection_partition='dev_valid within train',\n        Best_maxDepth=tuned.bestModel.stages[-1].getMaxDepth(),\n        Best_minInstancesPerNode=tuned.bestModel.stages[-1].getMinInstancesPerNode(),**metrics(validation))\n    choices.append(row)\n    save_rows('improved_validation_comparison',choices)\nwinner=max(choices,key=lambda r:(r['PR_AUC'], -r['Fit_and_tuning_seconds']))\nimproved_model=candidate_models[winner['Method']]\nvalidation_pred=improved_model.transform(grouped_valid)\nthreshold_rows=threshold_grid(validation_pred)\nsave_rows('threshold_validation',threshold_rows)\nchosen=max(threshold_rows,key=lambda r:(r['F2_class1'],r['Precision_class1'],r['Threshold']))\nchosen_threshold=chosen['Threshold']\nprint('Threshold objective: highest validation F2 (recall has greater weight). Selected:',chosen_threshold,flush=True)\nfinal_rows=[]\nfor threshold in sorted(set([0.5,chosen_threshold])):\n    final_rows.append(dict(Experiment='weighted + top200 + expanded grid',Method=winner['Method'],\n        Test_partition='original untouched ID hash test',Best_maxDepth=winner['Best_maxDepth'],\n        Best_minInstancesPerNode=winner['Best_minInstancesPerNode'],**metrics(improved_model.transform(grouped_test),threshold)))\nsave_rows('improved_test_results',final_rows)\n# No refit after threshold selection: the identical frozen model produces validation and test probabilities.\n",
+      "id": "20261219-100000_0014",
+      "config": {
+        "enabled": true,
+        "title": true,
+        "colWidth": 12,
+        "editorHide": false
+      },
+      "settings": {
+        "params": {},
+        "forms": {}
+      },
+      "status": "READY",
+      "progressUpdateIntervalMs": 500
+    },
+    {
+      "title": "6. Temporal stress test",
+      "text": "%md\n## Temporal stress test\n\nFixed depth 6 and leaf count 20. The 2024 partition selects a threshold using a model trained through 2023.\nA model is then refitted through 2024 and evaluated on 2025 onward.\n\nThis preserves the supplied protocol: after the refit and recomputed company grouping, the earlier threshold may no longer be optimal. Treat the result as a stress test and inspect the actual metrics.\nIf a required period is empty, this section prints a skip message.",
+      "id": "20261219-100000_0015",
+      "config": {
+        "enabled": true,
+        "title": true,
+        "colWidth": 12,
+        "editorHide": false
+      },
+      "settings": {
+        "params": {},
+        "forms": {}
+      },
+      "status": "READY",
+      "progressUpdateIntervalMs": 500
+    },
+    {
+      "title": "6. Run the temporal test",
+      "text": "%spark.pyspark\n# Fixed-hyperparameter temporal stress test. Never choose its parameters from later years.\nolder=data.filter(F.year('date_received')<=2023).drop('split_bucket')\nyear2024=data.filter(F.year('date_received')==2024).drop('split_bucket')\nfuture=data.filter(F.year('date_received')>=2025).drop('split_bucket')\ntemporal_counts=dict(fit_through_2023=older.count(),validation_2024=year2024.count(),test_2025_onward=future.count(),\n    missing_date=data.filter(F.col('date_received').isNull()).count())\nprint('TEMPORAL COUNTS',temporal_counts,flush=True)\nif all(temporal_counts[k]>0 for k in ['fit_through_2023','validation_2024','test_2025_onward']):\n    (ot,ov,of),_ = group_companies(older,year2024,future)\n    ow,_=with_weights(ot)\n    op,_=make_pipeline(ow,weighted=True,depth=6,leaf=20)\n    tm=op.fit(ow)\n    temporal_thresholds=threshold_grid(tm.transform(ov))\n    save_rows('temporal_threshold_validation',temporal_thresholds)\n    tt=max(temporal_thresholds,key=lambda r:(r['F2_class1'],r['Precision_class1'],r['Threshold']))['Threshold']\n    all_old=data.filter(F.year('date_received')<=2024).drop('split_bucket')\n    (at,af),_ = group_companies(all_old,future)\n    aw,_=with_weights(at)\n    ap,_=make_pipeline(aw,weighted=True,depth=6,leaf=20)\n    started=time.perf_counter(); temporal_model=ap.fit(aw); temporal_seconds=time.perf_counter()-started\n    save_rows('temporal_test',[dict(Train_period='through 2024',Test_period='2025 onward',\n        Depth=6,Leaf=20,Fit_seconds=temporal_seconds,**metrics(temporal_model.transform(af),tt),**temporal_counts)])\nelse:\n    print('Temporal test skipped: at least one required period is empty.',flush=True)\n",
+      "id": "20261219-100000_0016",
+      "config": {
+        "enabled": true,
+        "title": true,
+        "colWidth": 12,
+        "editorHide": false
+      },
+      "settings": {
+        "params": {},
+        "forms": {}
+      },
+      "status": "READY",
+      "progressUpdateIntervalMs": 500
+    },
+    {
+      "title": "7. Scalability",
+      "text": "%md\n## Scalability experiment\n\nOne 2% warm-up fit is excluded.\nFor 25%, 50%, and 100% of weighted dev_fit, repeat the depth-6 / leaf-20 encoding-and-fit timing three times.\nMaterialize row counts before timing. Report the scope and the current hardware; timings are not the saved Databricks timings.\n\nA very small dataset can produce an empty or single-class warm-up sample. Use the complete project data for this experiment.",
+      "id": "20261219-100000_0017",
+      "config": {
+        "enabled": true,
+        "title": true,
+        "colWidth": 12,
+        "editorHide": false
+      },
+      "settings": {
+        "params": {},
+        "forms": {}
+      },
+      "status": "READY",
+      "progressUpdateIntervalMs": 500
+    },
+    {
+      "title": "7. Run the scalability fits",
+      "text": "%spark.pyspark\n# End-to-end fits on equal-protocol, seeded fractions; one warm-up is excluded.\n# Counts are materialized first; encoding + fitting are in the measured interval.\nscale_rows=[]\nwarm=weighted_fit.sample(False,0.02,42)\nwarm_pipe,_=make_pipeline(weighted_fit,True,6,20)\nwarm_pipe.fit(warm)\nfor fraction in [0.25,0.5,1.0]:\n    sub=weighted_fit if fraction==1.0 else weighted_fit.sample(False,fraction,42)\n    n=sub.count()\n    for repeat in range(3):\n        sp,_=make_pipeline(weighted_fit,True,6,20)\n        started=time.perf_counter(); fitted=sp.fit(sub); seconds=time.perf_counter()-started\n        scale_rows.append(dict(Fraction=fraction,Rows=n,Repeat=repeat+1,Fit_seconds=seconds,Depth=6,Leaf=20,\n            Timing_scope='encoding and fit; category-count setup excluded',Source='dev_fit, weighted, top200 grouping'))\n        save_rows('scalability',scale_rows)\n",
+      "id": "20261219-100000_0018",
+      "config": {
+        "enabled": true,
+        "title": true,
+        "colWidth": 12,
+        "editorHide": false
+      },
+      "settings": {
+        "params": {},
+        "forms": {}
+      },
+      "status": "READY",
+      "progressUpdateIntervalMs": 500
+    },
+    {
+      "title": "8. Permutation importance",
+      "text": "%md\n## Permutation importance\n\nUse the validation-selected improved model on a fixed seeded sample of the untouched test partition.\nFor each feature, permute its values with seeds 42, 43 and 44 and report the decrease in **PR AUC**.\nThe result describes this fitted model, not causal effects. The values below are generated by this run and must not be copied from the slide.\n\nThe original sample target is approximately 100,000 test records. Both classes must occur in the sample.",
+      "id": "20261219-100000_0019",
+      "config": {
+        "enabled": true,
+        "title": true,
+        "colWidth": 12,
+        "editorHide": false
+      },
+      "settings": {
+        "params": {},
+        "forms": {}
+      },
+      "status": "READY",
+      "progressUpdateIntervalMs": 500
+    },
+    {
+      "title": "8. Run permutation importance",
+      "text": "%spark.pyspark\n# Seeded marginal permutation importance, scored by PR AUC on a fixed test sample.\n# This is a self-contained implementation, not a claim to have executed an unavailable lab module.\nsample_fraction=min(1.0,100000/max(test_n,1))\nsample_pdf=grouped_test.select('complaint_id',*categories,'label').sample(False,sample_fraction,42).toPandas()\nassert sample_pdf['label'].nunique()==2, 'Permutation sample needs both labels.'\nbase_pr=float(pr_eval.evaluate(improved_model.transform(spark.createDataFrame(sample_pdf))))\nperm_rows=[]\nfor c in categories:\n    for repeat in range(3):\n        altered=sample_pdf.copy()\n        rng=np.random.default_rng(42+repeat)\n        altered[c]=rng.permutation(altered[c].to_numpy())\n        score=float(pr_eval.evaluate(improved_model.transform(spark.createDataFrame(altered))))\n        perm_rows.append(dict(Feature=c,Repeat=repeat+1,Baseline_PR_AUC=base_pr,Permuted_PR_AUC=score,\n            PR_AUC_drop=base_pr-score,Sample_rows=len(sample_pdf),Sample_positives=int(sample_pdf.label.sum()),\n            Model='validation-selected improved tree',Method='marginal feature permutation; seeds 42,43,44'))\n    save_rows('permutation_importance',perm_rows)\nsummary=pd.DataFrame(perm_rows).groupby('Feature').PR_AUC_drop.agg(['mean','std']).sort_values('mean',ascending=False)\nsummary.to_csv(outdir+'permutation_importance_summary.csv')\ndisplay(summary)\nprint('FINISHED ALL EXPERIMENTS. Outputs:',outdir,flush=True)\n",
+      "id": "20261219-100000_0020",
+      "config": {
+        "enabled": true,
+        "title": true,
+        "colWidth": 12,
+        "editorHide": false
+      },
+      "settings": {
+        "params": {},
+        "forms": {}
+      },
+      "status": "READY",
+      "progressUpdateIntervalMs": 500
+    },
+    {
+      "title": "8. Permutation importance chart",
+      "text": "%spark.pyspark\nplot_rows = [{\"Feature\": str(feature), \"Mean_PR_AUC_drop\": float(row[\"mean\"])} for feature, row in summary.iterrows()]\nshow_bar_chart(plot_rows, \"Feature\", \"Mean_PR_AUC_drop\", \"Permutation importance: mean decrease in PR AUC\")\n",
+      "id": "20261219-100000_0021",
+      "config": {
+        "enabled": true,
+        "title": true,
+        "colWidth": 12,
+        "editorHide": false
+      },
+      "settings": {
+        "params": {},
+        "forms": {}
+      },
+      "status": "READY",
+      "progressUpdateIntervalMs": 500
+    },
+    {
+      "title": "9. Check the results and export",
+      "text": "%md\n## Finish and submit\n\n1. Check that the required paragraphs finish successfully on your Zeppelin server.\n2. Review `decision_tree_results.csv`, `decision_tree_feature_importance.csv`, the manifest, and the CSV / rule files inside `decision_tree_revision/`.\n3. Compare the newly generated values with the paper and slides. Explain any dataset or environment differences; do not silently substitute different-run metrics.\n4. Export this note as **Zeppelin JSON with its current results**. Upload that export and the original Databricks ipynb files to the team repository.\n5. Include the data download / original-snapshot instructions in the repository README.\n\n**Conversion provenance:** prepared from the three supplied ipynb notebooks. Model algorithms, seeds, grids, threshold rules, temporal protocol, scalability fractions and permutation procedure are retained. Changes concern note structure, portable paths, data storage and result display.\n\nReferences: [Zeppelin import/export schema](https://zeppelin.apache.org/docs/0.12.0/usage/rest_api/notebook.html),\n[PySpark interpreter](https://zeppelin.apache.org/docs/0.12.0/interpreter/spark.html),\n[Zeppelin dataframe display](https://zeppelin.apache.org/docs/0.12.0/usage/other_features/zeppelin_context.html).",
+      "id": "20261219-100000_0022",
+      "config": {
+        "enabled": true,
+        "title": true,
+        "colWidth": 12,
+        "editorHide": false
+      },
+      "settings": {
+        "params": {},
+        "forms": {}
+      },
+      "status": "READY",
+      "progressUpdateIntervalMs": 500
+    }
+  ],
+  "name": "CFPB Decision Tree - Zeppelin Tutorial",
+  "id": "CFPBDT001",
+  "defaultInterpreterGroup": "spark",
+  "angularObjects": {},
+  "config": {
+    "looknfeel": "default",
+    "personalizedMode": false
+  },
+  "info": {},
+  "noteParams": {},
+  "noteForms": {}
+}
+
