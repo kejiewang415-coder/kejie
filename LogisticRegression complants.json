@@ -1,1 +1,1505 @@
-
+{
+ "cells": [
+  {
+   "cell_type": "markdown",
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "inputWidgets": {},
+     "nuid": "67e4dc74-b3a9-4335-b656-37a5ac67728c",
+     "showTitle": false,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "source": [
+    "## CIS5560: Classification: Logic Regression in Spark ML\n"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "inputWidgets": {},
+     "nuid": "0941e35a-bbc2-49c9-a082-ea383075056d",
+     "showTitle": false,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "source": [
+    "## Creating a Classification Model\n",
+    "\n",
+    "In this exercise, you will implement a regression model using *Logistic Regression* that uses features of a complant. ***Logistic Regression*** is to classify the prediction, that is, if the response will be yes or no timely.\n",
+    "\n",
+    "You should follow the steps below to build, train and test the model from the source data:\n",
+    "\n",
+    "1. Build a schema of a source data for its Data Frame\n",
+    "2. Load the Source Data to the schema\n",
+    "3. Prepare the data with the features (input columns, output column as label)\n",
+    "4. Split the data using data.randomSplit(): Training and Testing\n",
+    "5. Transform the columns to a vector using VectorAssembler\n",
+    "6. set features and label from the vector\n",
+    "7. Build a ***LogisticRegression*** Model with the label and features\n",
+    "8. Train the model\n",
+    "9. Prepare the testing Data Frame with features and label from the vector; Rename label to trueLabel\n",
+    "10. Predict and test the testing Data Frame using the model trained at the step 8\n",
+    "11. Compare the predicted result and trueLabel\n",
+    "\n",
+    "\n",
+    "### Import Spark SQL and Spark ML Libraries\n",
+    "\n",
+    "First, import the libraries you will need:"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621161387,
+     "inputWidgets": {},
+     "nuid": "456086de-3667-47a9-8c20-eb75fb8317b6",
+     "showTitle": false,
+     "startTime": 1796621161239,
+     "submitTime": 1796621160160,
+     "tableResultSettingsMap": {},
+     "title": ""
+    },
+    "scrolled": false
+   },
+   "outputs": [],
+   "source": [
+    "from pyspark.sql.types import *\n",
+    "from pyspark.sql.functions import *\n",
+    "\n",
+    "from pyspark.ml.classification import LogisticRegression\n",
+    "from pyspark.ml.feature import VectorAssembler"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "inputWidgets": {},
+     "nuid": "db0708e3-f17f-41e7-a1ec-e13134fde3e4",
+     "showTitle": false,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "source": [
+    "### TODO 0: Load Source Data by replacing the following cell with the code of the example notebook\n",
+    "The data for this exercise is provided as a CSV file containing details of complants. The data includes specific characteristics (or *features*) for each complant, as well as a *label* column indicating  the timely response is yes or no.\n",
+    "\n",
+    "You will load this data into a DataFrame and display it."
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621176201,
+     "inputWidgets": {},
+     "nuid": "8bd6cca1-57c6-474c-b1f2-dfb063eac626",
+     "showTitle": true,
+     "startTime": 1796621161405,
+     "submitTime": 1796621160211,
+     "tableResultSettingsMap": {},
+     "title": "Load complaints source data",
+     "width": "856"
+    }
+   },
+   "outputs": [
+    {
+     "output_type": "stream",
+     "name": "stdout",
+     "output_type": "stream",
+     "text": [
+      "+-------------+--------------------+----------------+--------------------+--------------------+-----------------------+--------------------+-----+--------+----+-------------+--------------------+----------------------------+----------------+------------+\n|Date received|             Product|     Sub-product|               Issue|           Sub-issue|Company public response|             Company|State|ZIP code|Tags|Submitted via|Date sent to company|Company response to consumer|Timely response?|Complaint ID|\n+-------------+--------------------+----------------+--------------------+--------------------+-----------------------+--------------------+-----+--------+----+-------------+--------------------+----------------------------+----------------+------------+\n|   2025-01-15|Credit reporting ...|Credit reporting|Incorrect informa...|Account informati...|                   NULL|       EQUIFAX, INC.|   CA|   92407|NULL|          Web|          2025-01-15|        Closed with non-m...|             Yes|    11515197|\n|   2025-01-15|Credit reporting ...|Credit reporting|Incorrect informa...|Account informati...|   Company has respo...|TRANSUNION INTERM...|   CA|   92407|NULL|          Web|          2025-01-15|        Closed with non-m...|             Yes|    11513895|\n|   2025-01-15|Credit reporting ...|Credit reporting|Incorrect informa...|Account informati...|   Company has respo...|Experian Informat...|   CA|   92407|NULL|          Web|          2025-01-15|        Closed with expla...|             Yes|    11520139|\n|   2025-02-20|Credit reporting ...|Credit reporting|Incorrect informa...|Account informati...|                   NULL|       EQUIFAX, INC.|   CA|   92407|NULL|          Web|          2025-02-26|        Closed with non-m...|             Yes|    12156435|\n|   2025-02-20|Credit reporting ...|Credit reporting|Incorrect informa...|Account informati...|   Company has respo...|Experian Informat...|   CA|   92407|NULL|          Web|          2025-02-26|        Closed with expla...|             Yes|    12156575|\n|   2025-02-20|Credit reporting ...|Credit reporting|Incorrect informa...|Account informati...|   Company has respo...|TRANSUNION INTERM...|   CA|   92407|NULL|          Web|          2025-02-26|        Closed with non-m...|             Yes|    12158245|\n|   2025-03-26|Credit reporting ...|Credit reporting|Incorrect informa...|Account informati...|                   NULL|       EQUIFAX, INC.|   CA|   92407|NULL|          Web|          2025-03-26|        Closed with non-m...|             Yes|    12667968|\n|   2025-03-26|Credit reporting ...|Credit reporting|Incorrect informa...|Account informati...|   Company has respo...|TRANSUNION INTERM...|   CA|   92407|NULL|          Web|          2025-03-26|        Closed with non-m...|             Yes|    12660798|\n|   2025-03-26|Credit reporting ...|Credit reporting|Incorrect informa...|Account informati...|   Company has respo...|Experian Informat...|   CA|   92407|NULL|          Web|          2025-03-26|        Closed with expla...|             Yes|    12660689|\n|   2025-04-25|Credit reporting ...|Credit reporting|Incorrect informa...|Account informati...|   Company has respo...|TRANSUNION INTERM...|   CA|   92407|NULL|          Web|          2025-04-25|        Closed with non-m...|             Yes|    13168371|\n+-------------+--------------------+----------------+--------------------+--------------------+-----------------------+--------------------+-----+--------+----+-------------+--------------------+----------------------------+----------------+------------+\nonly showing top 10 rows\n"
+     ]
+    }
+   ],
+   "source": [
+    "# File location and type\n",
+    "file_location = \"/Volumes/workspace/default/cis5560/complaints.csv\"\n",
+    "file_type = \"csv\"\n",
+    "\n",
+    "# CSV options\n",
+    "infer_schema = \"true\"\n",
+    "first_row_is_header = \"true\"\n",
+    "delimiter = \",\"\n",
+    "\n",
+    "flightSchema = StructType([\n",
+    "        StructField(\"Date received\", DateType(), False),\n",
+    "        StructField(\"Product\", StringType(), False),\n",
+    "        StructField(\"Sub-product\", StringType(), False),\n",
+    "        StructField(\"Issue\", StringType(), False),\n",
+    "        StructField(\"Sub-issue\", StringType(), False),\n",
+    "        StructField(\"Company public response\", StringType(), False),\n",
+    "        StructField(\"Company\", StringType(), False),\n",
+    "        StructField(\"State\", StringType(), False),\n",
+    "        StructField(\"ZIP code\", StringType(), False),\n",
+    "        StructField(\"Tags\", StringType(), False),\n",
+    "        StructField(\"Submitted via\", StringType(), False),\n",
+    "        StructField(\"Date sent to company\", DateType(), False),\n",
+    "        StructField(\"Company response to consumer\", StringType(), False),\n",
+    "        StructField(\"Timely response?\", StringType(), False),\n",
+    "        StructField(\"Timely response?\", StringType(), False),\n",
+    "        StructField(\"Complaint ID\", IntegerType(), False),\n",
+    "])\n",
+    "\n",
+    "df = spark.read.format(file_type) \\\n",
+    "  .option(\"inferSchema\", infer_schema) \\\n",
+    "  .option(\"header\", first_row_is_header) \\\n",
+    "  .option(\"sep\", delimiter) \\\n",
+    "  .load(file_location)\n",
+    "\n",
+    "  \n",
+    "df.show(10)"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "inputWidgets": {},
+     "nuid": "6ba10bf2-0c23-43db-bbdf-3a592cda1bbb",
+     "showTitle": false,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "source": [
+    "### Read csv file from DBFS (Databricks File Systems)\n",
+    "\n",
+    "### TODO 1: follow the direction to read your table after upload it to Data at the left frame\n",
+    "### NOTE: See reference [[1](https://docs.databricks.com/user-guide/tables.html#create-a-table)]\n",
+    "1. After complants.csv file is added to the data of the left frame, create a table using the UI, especially, \"Upload File\"\n",
+    "1. Click \"Create Table with UI > Preview Table\" to view the table and Select the option as complants.csv has a header as the first row: __\"First row is header\"__\n",
+    "1. Change the data type of the table columns as shown in complantsSchema of the above cell\n",
+    "1. When you click on __create table__ button, remember the table name, for example, _complants_csv_"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621176500,
+     "inputWidgets": {},
+     "nuid": "deeaef10-e82e-4868-8f5c-068226c0d114",
+     "showTitle": true,
+     "startTime": 1796621176227,
+     "submitTime": 1796621160264,
+     "tableResultSettingsMap": {},
+     "title": "Cell 7"
+    }
+   },
+   "outputs": [],
+   "source": [
+    "from pyspark.ml.linalg import Vectors\n",
+    "from pyspark.ml.feature import VectorAssembler\n",
+    "from pyspark.ml.regression import LinearRegression\n",
+    "from pyspark.ml.evaluation import BinaryClassificationEvaluator\n",
+    "from pyspark.ml.tuning import ParamGridBuilder, TrainValidationSplit,CrossValidator\n"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "inputWidgets": {},
+     "nuid": "56089943-fdbd-41db-ad52-6f2a60925b34",
+     "showTitle": false,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "source": [
+    "The following should show your table name you created with inferSchmea option marked when you create it"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621179035,
+     "inputWidgets": {},
+     "nuid": "9bde830f-1713-4844-a87f-830e567b13da",
+     "showTitle": false,
+     "startTime": 1796621176520,
+     "submitTime": 1796621160317,
+     "tableResultSettingsMap": {},
+     "title": "",
+     "width": "918"
+    }
+   },
+   "outputs": [
+    {
+     "output_type": "display_data",
+     "data": {
+      "text/html": [
+       "<style scoped>\n",
+       "  .table-result-container {\n",
+       "    max-height: 300px;\n",
+       "    overflow: auto;\n",
+       "  }\n",
+       "  table, th, td {\n",
+       "    border: 1px solid black;\n",
+       "    border-collapse: collapse;\n",
+       "  }\n",
+       "  th, td {\n",
+       "    padding: 5px;\n",
+       "  }\n",
+       "  th {\n",
+       "    text-align: left;\n",
+       "  }\n",
+       "</style><div class='table-result-container'><table class='table-result'><thead style='background-color: white'><tr><th>path</th><th>name</th><th>size</th><th>modificationTime</th></tr></thead><tbody><tr><td>dbfs:/Volumes/</td><td>Volumes/</td><td>0</td><td>0</td></tr><tr><td>dbfs:/Workspace/</td><td>Workspace/</td><td>0</td><td>0</td></tr><tr><td>dbfs:/databricks-datasets/</td><td>databricks-datasets/</td><td>0</td><td>0</td></tr></tbody></table></div>"
+      ]
+     },
+     "metadata": {
+      "application/vnd.databricks.v1+output": {
+       "addedWidgets": {},
+       "aggData": [],
+       "aggError": "",
+       "aggOverflow": false,
+       "aggSchema": [],
+       "aggSeriesLimitReached": false,
+       "aggType": "",
+       "arguments": {},
+       "columnCustomDisplayInfos": {},
+       "data": [
+        [
+         "dbfs:/Volumes/",
+         "Volumes/",
+         0,
+         0
+        ],
+        [
+         "dbfs:/Workspace/",
+         "Workspace/",
+         0,
+         0
+        ],
+        [
+         "dbfs:/databricks-datasets/",
+         "databricks-datasets/",
+         0,
+         0
+        ]
+       ],
+       "datasetInfos": [],
+       "dbfsResultPath": null,
+       "isJsonSchema": true,
+       "metadata": {},
+       "overflow": false,
+       "plotOptions": {
+        "customPlotOptions": {},
+        "displayType": "table",
+        "pivotAggregation": null,
+        "pivotColumns": null,
+        "xColumns": null,
+        "yColumns": null
+       },
+       "removedWidgets": [],
+       "schema": [
+        {
+         "metadata": "{}",
+         "name": "path",
+         "type": "\"string\""
+        },
+        {
+         "metadata": "{}",
+         "name": "name",
+         "type": "\"string\""
+        },
+        {
+         "metadata": "{}",
+         "name": "size",
+         "type": "\"long\""
+        },
+        {
+         "metadata": "{}",
+         "name": "modificationTime",
+         "type": "\"long\""
+        }
+       ],
+       "type": "table"
+      }
+     },
+     "output_type": "display_data"
+    }
+   ],
+   "source": [
+    "%fs ls "
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "inputWidgets": {},
+     "nuid": "f2a8b309-acfd-48d0-97b9-241f6185b9ff",
+     "showTitle": false,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "source": [
+    "### Prepare the Data\n",
+    "Most modeling begins with exhaustive exploration and preparation of the data."
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621179814,
+     "inputWidgets": {},
+     "nuid": "9d6a1b6e-79d4-4cf4-9ddd-d9f520272380",
+     "showTitle": false,
+     "startTime": 1796621179155,
+     "submitTime": 1796621160369,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "outputs": [],
+   "source": [
+    "# Create a view or table\n",
+    "\n",
+    "temp_table_name = \"complants_csv\"\n",
+    "\n",
+    "df.createOrReplaceTempView(temp_table_name)"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "inputWidgets": {},
+     "nuid": "04de2382-b235-4dcf-9e4d-48b9d483782d",
+     "showTitle": false,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "source": [
+    "### TODO 2: Assign the table name to data, which is created at TODO 1, using Spark SQL \n",
+    "#### _spark.sql(\"SELECT * FROM flights_csv\")_, \n",
+    "```\n",
+    "data = spark.sql(\"SELECT * FROM flights_csv\")\n",
+    "```"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621180315,
+     "inputWidgets": {},
+     "nuid": "3316b44d-4432-4972-a1c7-d2ad19e22243",
+     "showTitle": false,
+     "startTime": 1796621179834,
+     "submitTime": 1796621160420,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "outputs": [],
+   "source": [
+    "df_data_2 = spark.sql(\"SELECT * FROM complants_csv\") #df_data_1\n",
+    "#df_data_2 = spark.sql(\"SELECT * FROM flights_spr2020\") #df_data_1"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621180548,
+     "inputWidgets": {},
+     "nuid": "93c47fde-f113-4466-9f4c-e89582507185",
+     "showTitle": false,
+     "startTime": 1796621180364,
+     "submitTime": 1796621160434,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "outputs": [
+    {
+     "output_type": "execute_result",
+     "data": {
+      "text/plain": [
+       "[('Date received', 'date'),\n",
+       " ('Product', 'string'),\n",
+       " ('Sub-product', 'string'),\n",
+       " ('Issue', 'string'),\n",
+       " ('Sub-issue', 'string'),\n",
+       " ('Company public response', 'string'),\n",
+       " ('Company', 'string'),\n",
+       " ('State', 'string'),\n",
+       " ('ZIP code', 'string'),\n",
+       " ('Tags', 'string'),\n",
+       " ('Submitted via', 'string'),\n",
+       " ('Date sent to company', 'date'),\n",
+       " ('Company response to consumer', 'string'),\n",
+       " ('Timely response?', 'string'),\n",
+       " ('Complaint ID', 'int')]"
+      ]
+     },
+     "execution_count": 13,
+     "metadata": {},
+     "output_type": "execute_result"
+    }
+   ],
+   "source": [
+    "# Show the dataframe's datatypes\n",
+    "df_data_2.dtypes"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "inputWidgets": {},
+     "nuid": "654e4346-f9bc-4e8e-8414-3ed22bf2b614",
+     "showTitle": false,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "source": [
+    "## TODO 3: Assign the variable df_data_x to rdd_from_df, which is created at TODO 1\n",
+    "For example, when it is _df_data1,\n",
+    "```\n",
+    "data = df_data_1.select(\"DayofMonth\",...\n",
+    "```"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621181045,
+     "inputWidgets": {},
+     "nuid": "37ea6e46-b061-46ee-b16a-9f4a6a3db086",
+     "showTitle": true,
+     "startTime": 1796621180599,
+     "submitTime": 1796621160491,
+     "tableResultSettingsMap": {},
+     "title": "Cell 16"
+    }
+   },
+   "outputs": [],
+   "source": [
+    "data = df_data_2.select(\"Product\", \"Issue\", \"Company\", \"State\",\n",
+    "                        col(\"Submitted via\").alias(\"Submitted_via\"),\n",
+    "                        col(\"Complaint ID\").alias(\"Complaint_ID\"),\n",
+    "                        (col(\"Timely response?\") == \"No\").cast(\"Int\").alias(\"Late\"))"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "inputWidgets": {},
+     "nuid": "9d6640b1-a6ae-4026-9dcd-b1fd06d0e713",
+     "showTitle": false,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "source": [
+    "### Split the Data\n",
+    "It is common practice when building supervised machine learning models to split the source data, using some of it to train the model and reserving some to test the trained model. In this exercise, you will use 70% of the data for training, and reserve 30% for testing."
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621206384,
+     "inputWidgets": {},
+     "nuid": "f4871baf-9175-444c-91be-e5235c7b6f4f",
+     "showTitle": false,
+     "startTime": 1796621181076,
+     "submitTime": 1796621160544,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "outputs": [
+    {
+     "output_type": "stream",
+     "name": "stdout",
+     "output_type": "stream",
+     "text": [
+      "Training Rows: 13628199  Testing Rows: 5841169\n"
+     ]
+    }
+   ],
+   "source": [
+    "splits = data.randomSplit([0.7, 0.3])\n",
+    "train = splits[0]\n",
+    "test = splits[1]\n",
+    "train_rows = train.count()\n",
+    "test_rows = test.count()\n",
+    "print(\"Training Rows:\", train_rows, \" Testing Rows:\", test_rows)"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "inputWidgets": {},
+     "nuid": "68022ddc-bc0a-43f9-8e62-8460e7a752aa",
+     "showTitle": false,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "source": [
+    "### Prepare the Training Data\n",
+    "To train the regression model, you need a training data set that includes a vector of numeric features, and a label column. In this exercise, you will use the **FeatureHasher** class to transform the feature columns into a vector, and then rename the **Timely response?** column to **label**."
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621206582,
+     "inputWidgets": {},
+     "nuid": "9b09e219-c2d0-497d-b51d-818651fefec4",
+     "showTitle": true,
+     "startTime": 1796621206405,
+     "submitTime": 1796621160595,
+     "tableResultSettingsMap": {},
+     "title": "Feature assembler (FeatureHasher for text columns)"
+    },
+    "scrolled": false
+   },
+   "outputs": [],
+   "source": [
+    "from pyspark.ml.feature import FeatureHasher\n",
+    "\n",
+    "# Complaints features are text, so hash them into a numeric feature vector\n",
+    "# (VectorAssembler is numeric-only; Complaint ID is an identifier, not a feature)\n",
+    "assembler = FeatureHasher(inputCols = [\"Product\", \"Issue\", \"Company\", \"State\", \"Submitted_via\"], outputCol=\"features\")"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621212385,
+     "inputWidgets": {},
+     "nuid": "86074ab8-20a6-4f84-92b8-801609b96ecb",
+     "showTitle": false,
+     "startTime": 1796621206599,
+     "submitTime": 1796621160611,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "outputs": [
+    {
+     "output_type": "stream",
+     "name": "stdout",
+     "output_type": "stream",
+     "text": [
+      "+--------------------+-----+\n|            features|label|\n+--------------------+-----+\n|(262144,[24293,18...|    0|\n|(262144,[21759,24...|    0|\n|(262144,[24293,89...|    0|\n|(262144,[24293,89...|    0|\n|(262144,[24293,10...|    0|\n|(262144,[24293,35...|    0|\n|(262144,[24293,35...|    0|\n|(262144,[24293,92...|    0|\n|(262144,[24293,92...|    0|\n|(262144,[24293,10...|    0|\n|(262144,[24293,48...|    0|\n|(262144,[24293,87...|    0|\n|(262144,[24293,87...|    0|\n|(262144,[24293,31...|    0|\n|(262144,[24293,31...|    0|\n|(262144,[24293,31...|    0|\n|(262144,[24293,98...|    0|\n|(262144,[24293,10...|    0|\n|(262144,[24293,13...|    0|\n|(262144,[24293,13...|    0|\n+--------------------+-----+\nonly showing top 20 rows\n"
+     ]
+    }
+   ],
+   "source": [
+    "training = assembler.transform(train).select(col(\"features\"), col(\"Late\").alias(\"label\"))\n",
+    "training.show()"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "inputWidgets": {},
+     "nuid": "b9b94900-babd-489e-81eb-7a57cdf3e9e6",
+     "showTitle": false,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "source": [
+    "### Train a Classification Model\n",
+    "Next, you need to train a classification model using the training data. To do this, create an instance of the regression algorithm you want to use and use its **fit** method to train a model based on the training DataFrame. In this exercise, you will use a ***Logistic Regression*** algorithm - though you can use the same technique for any of the classification algorithms supported in the spark.ml API."
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621271439,
+     "inputWidgets": {},
+     "nuid": "262db845-4ffe-4262-bada-5ccc88f5be29",
+     "showTitle": false,
+     "startTime": 1796621212411,
+     "submitTime": 1796621160664,
+     "tableResultSettingsMap": {},
+     "title": ""
+    },
+    "scrolled": false
+   },
+   "outputs": [
+    {
+     "output_type": "stream",
+     "name": "stdout",
+     "output_type": "stream",
+     "text": [
+      "Model trained!\n"
+     ]
+    }
+   ],
+   "source": [
+    "lr = LogisticRegression(labelCol=\"label\",featuresCol=\"features\",maxIter=15,regParam=0.5)\n",
+    "# train a model based on the training DataFrame\n",
+    "model = lr.fit(training)\n",
+    "\n",
+    "print(\"Model trained!\")"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "inputWidgets": {},
+     "nuid": "304777f4-4c36-4563-866d-09c9fdba4129",
+     "showTitle": false,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "source": [
+    "### Prepare the Testing Data\n",
+    "Now that you have a trained model, you can test it using the testing data you reserved previously. First, you need to prepare the testing data in the same way as you did the training data by transforming the feature columns into a vector. This time you'll rename the **Timely response?** column to **trueLabel**."
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621275143,
+     "inputWidgets": {},
+     "nuid": "baccddae-38e6-418f-9a8a-7b0da7487bad",
+     "showTitle": false,
+     "startTime": 1796621271455,
+     "submitTime": 1796621160714,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "outputs": [
+    {
+     "output_type": "stream",
+     "name": "stdout",
+     "output_type": "stream",
+     "text": [
+      "+--------------------+---------+\n|            features|trueLabel|\n+--------------------+---------+\n|(262144,[24293,47...|        0|\n|(262144,[24293,67...|        0|\n|(262144,[24293,87...|        0|\n|(262144,[24293,87...|        0|\n|(262144,[24293,87...|        0|\n|(262144,[24293,13...|        0|\n|(262144,[24293,13...|        0|\n|(262144,[24293,13...|        0|\n|(262144,[24293,87...|        0|\n|(262144,[24293,10...|        0|\n|(262144,[24293,10...|        0|\n|(262144,[24293,13...|        0|\n|(262144,[24293,98...|        0|\n|(262144,[24293,89...|        0|\n|(262144,[24293,35...|        0|\n|(262144,[16775,24...|        0|\n|(262144,[24293,14...|        0|\n|(262144,[3785,242...|        0|\n|(262144,[24293,17...|        0|\n|(262144,[24293,88...|        0|\n+--------------------+---------+\nonly showing top 20 rows\n"
+     ]
+    }
+   ],
+   "source": [
+    "testing = assembler.transform(test).select(col(\"features\"), col(\"Late\").alias(\"trueLabel\"))\n",
+    "testing.show()"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "inputWidgets": {},
+     "nuid": "e34c8e10-7ee2-4f7c-b348-d5538f893dcf",
+     "showTitle": false,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "source": [
+    "### Test the Model\n",
+    "Now you're ready to use the **transform** method of the model to generate some predictions. You can use this approach to predict arrival delay for flights where the label is unknown; but in this case you are using the test data which includes a known true label value, so you can compare the predicted number of minutes late or early to the actual arrival delay."
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621279347,
+     "inputWidgets": {},
+     "nuid": "22a18805-959e-4f9e-afc2-e51f0027ae0b",
+     "showTitle": false,
+     "startTime": 1796621275164,
+     "submitTime": 1796621160770,
+     "tableResultSettingsMap": {},
+     "title": ""
+    },
+    "scrolled": false
+   },
+   "outputs": [
+    {
+     "output_type": "stream",
+     "name": "stdout",
+     "output_type": "stream",
+     "text": [
+      "+--------------------+----------+--------------------+---------+\n|            features|prediction|         probability|trueLabel|\n+--------------------+----------+--------------------+---------+\n|(262144,[24293,47...|       0.0|[0.99400119576557...|        0|\n|(262144,[24293,67...|       0.0|[0.99401937215881...|        0|\n|(262144,[24293,87...|       0.0|[0.99403303926591...|        0|\n|(262144,[24293,87...|       0.0|[0.99403303926591...|        0|\n|(262144,[24293,87...|       0.0|[0.99403303926591...|        0|\n|(262144,[24293,13...|       0.0|[0.99402925854144...|        0|\n|(262144,[24293,13...|       0.0|[0.99402925854144...|        0|\n|(262144,[24293,13...|       0.0|[0.99402925854144...|        0|\n|(262144,[24293,87...|       0.0|[0.99399591955570...|        0|\n|(262144,[24293,10...|       0.0|[0.99400225186990...|        0|\n|(262144,[24293,10...|       0.0|[0.99400225186990...|        0|\n|(262144,[24293,13...|       0.0|[0.99395989113100...|        0|\n|(262144,[24293,98...|       0.0|[0.99340120570195...|        0|\n|(262144,[24293,89...|       0.0|[0.99398311364295...|        0|\n|(262144,[24293,35...|       0.0|[0.99402035961942...|        0|\n|(262144,[16775,24...|       0.0|[0.99398941176168...|        0|\n|(262144,[24293,14...|       0.0|[0.99393487499899...|        0|\n|(262144,[3785,242...|       0.0|[0.99391872269944...|        0|\n|(262144,[24293,17...|       0.0|[0.99394543350427...|        0|\n|(262144,[24293,88...|       0.0|[0.99402728492052...|        0|\n|(262144,[24293,15...|       0.0|[0.99404764136256...|        0|\n|(262144,[24293,60...|       0.0|[0.99370655956306...|        0|\n|(262144,[16030,24...|       0.0|[0.99374554635891...|        0|\n|(262144,[16030,24...|       0.0|[0.99374554635891...|        0|\n|(262144,[16030,24...|       0.0|[0.99374554635891...|        0|\n|(262144,[16030,24...|       0.0|[0.99374554635891...|        0|\n|(262144,[16030,24...|       0.0|[0.99374554635891...|        0|\n|(262144,[16030,24...|       0.0|[0.99374554635891...|        0|\n|(262144,[16030,24...|       0.0|[0.99374554635891...|        0|\n|(262144,[3785,160...|       0.0|[0.99372163171709...|        0|\n|(262144,[16030,24...|       0.0|[0.99373189221811...|        0|\n|(262144,[16030,24...|       0.0|[0.99373189221811...|        0|\n|(262144,[16030,24...|       0.0|[0.99373189221811...|        0|\n|(262144,[16030,24...|       0.0|[0.99373189221811...|        0|\n|(262144,[16030,24...|       0.0|[0.99373189221811...|        0|\n|(262144,[16030,24...|       0.0|[0.99373189221811...|        0|\n|(262144,[16030,24...|       0.0|[0.99373189221811...|        0|\n|(262144,[16030,24...|       0.0|[0.99373189221811...|        0|\n|(262144,[16030,24...|       0.0|[0.99373189221811...|        0|\n|(262144,[16030,24...|       0.0|[0.99373189221811...|        0|\n|(262144,[16030,24...|       0.0|[0.99373189221811...|        0|\n|(262144,[16030,24...|       0.0|[0.99373189221811...|        0|\n|(262144,[16030,24...|       0.0|[0.99366290035859...|        0|\n|(262144,[16030,24...|       0.0|[0.99373275723281...|        0|\n|(262144,[16030,24...|       0.0|[0.99373275723281...|        0|\n|(262144,[16030,24...|       0.0|[0.99345709127286...|        0|\n|(262144,[16030,24...|       0.0|[0.99377068356976...|        0|\n|(262144,[16030,24...|       0.0|[0.99377068356976...|        0|\n|(262144,[16030,24...|       0.0|[0.99377068356976...|        0|\n|(262144,[16030,24...|       0.0|[0.99377068356976...|        0|\n|(262144,[16030,24...|       0.0|[0.99377068356976...|        0|\n|(262144,[16030,24...|       0.0|[0.99377068356976...|        0|\n|(262144,[16030,24...|       0.0|[0.99377068356976...|        0|\n|(262144,[16030,24...|       0.0|[0.99377068356976...|        0|\n|(262144,[16030,24...|       0.0|[0.99374807802130...|        0|\n|(262144,[16030,24...|       0.0|[0.99374807802130...|        0|\n|(262144,[16030,24...|       0.0|[0.99374807802130...|        0|\n|(262144,[16030,24...|       0.0|[0.99374807802130...|        0|\n|(262144,[16030,24...|       0.0|[0.99374807802130...|        0|\n|(262144,[16030,24...|       0.0|[0.99375649906657...|        1|\n|(262144,[16030,24...|       0.0|[0.99375649906657...|        0|\n|(262144,[16030,24...|       0.0|[0.99375649906657...|        0|\n|(262144,[16030,24...|       0.0|[0.99375649906657...|        0|\n|(262144,[15610,16...|       0.0|[0.99372953157058...|        0|\n|(262144,[16030,16...|       0.0|[0.99373845164396...|        0|\n|(262144,[16030,16...|       0.0|[0.99373845164396...|        0|\n|(262144,[16030,16...|       0.0|[0.99373845164396...|        0|\n|(262144,[16030,16...|       0.0|[0.99373845164396...|        0|\n|(262144,[16030,24...|       0.0|[0.99374335219782...|        0|\n|(262144,[16030,24...|       0.0|[0.99374335219782...|        0|\n|(262144,[16030,24...|       0.0|[0.99374335219782...|        0|\n|(262144,[16030,24...|       0.0|[0.99374335219782...|        0|\n|(262144,[16030,24...|       0.0|[0.99374405253515...|        0|\n|(262144,[16030,24...|       0.0|[0.99372716890548...|        0|\n|(262144,[16030,24...|       0.0|[0.99372716890548...|        0|\n|(262144,[16030,24...|       0.0|[0.99374286886684...|        0|\n|(262144,[16030,24...|       0.0|[0.99374385606939...|        0|\n|(262144,[16030,24...|       0.0|[0.99375814884036...|        0|\n|(262144,[16030,24...|       0.0|[0.99375814884036...|        0|\n|(262144,[16030,24...|       0.0|[0.99375814884036...|        0|\n|(262144,[16030,24...|       0.0|[0.99375814884036...|        0|\n|(262144,[16030,24...|       0.0|[0.99372161698862...|        0|\n|(262144,[16030,23...|       0.0|[0.99368120463784...|        0|\n|(262144,[16030,24...|       0.0|[0.99363440176715...|        0|\n|(262144,[16030,24...|       0.0|[0.99376017118701...|        0|\n|(262144,[16030,24...|       0.0|[0.99376017118701...|        0|\n|(262144,[16030,24...|       0.0|[0.99376017118701...|        0|\n|(262144,[16030,24...|       0.0|[0.99376017118701...|        0|\n|(262144,[24293,89...|       0.0|[0.99400474503512...|        0|\n|(262144,[23480,24...|       0.0|[0.99395625048275...|        0|\n|(262144,[24293,19...|       0.0|[0.99402608284125...|        0|\n|(262144,[24293,31...|       0.0|[0.99403180040425...|        0|\n|(262144,[24293,19...|       0.0|[0.99394380721644...|        0|\n|(262144,[3785,242...|       0.0|[0.99398054939168...|        0|\n|(262144,[3785,242...|       0.0|[0.99398054939168...|        0|\n|(262144,[3785,242...|       0.0|[0.99398054939168...|        0|\n|(262144,[24293,89...|       0.0|[0.99399038931226...|        0|\n|(262144,[24293,89...|       0.0|[0.99399038931226...|        0|\n|(262144,[24293,92...|       0.0|[0.99401398748585...|        0|\n|(262144,[24293,15...|       0.0|[0.99391479066884...|        0|\n+--------------------+----------+--------------------+---------+\nonly showing top 100 rows\n"
+     ]
+    }
+   ],
+   "source": [
+    "# apply testing Data Frame to the model trained above\n",
+    "prediction = model.transform(testing)\n",
+    "\n",
+    "# show prediction (predicted value) and trueLabel (actual value)\n",
+    "predicted = prediction.select(\"features\", \"prediction\", \"probability\", \"trueLabel\")\n",
+    "predicted.show(100)"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "inputWidgets": {},
+     "nuid": "a0862ba2-0d74-40d8-964e-3b8f51005056",
+     "showTitle": false,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "source": [
+    "Looking at the result, the **prediction** column contains the predicted value for the label, and the **trueLabel** column contains the actual known value from the testing data. It looks like there is some variance between the predictions and the actual values (the individual differences are referred to as *residuals*)."
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {},
+     "inputWidgets": {},
+     "nuid": "4657b310-5680-41eb-8187-7d3a681d7f66",
+     "showTitle": false,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "source": [
+    "Calculate true positives, false positives, true negatives, and false negatives. Here, a positive prediction means a late response"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621329896,
+     "inputWidgets": {},
+     "nuid": "da0057b7-1d82-4428-b617-6e91bb28ab52",
+     "showTitle": true,
+     "startTime": 1796621279397,
+     "submitTime": 1796621160858,
+     "tableResultSettingsMap": {},
+     "title": "Cell 30"
+    }
+   },
+   "outputs": [],
+   "source": [
+    "tp = float(predicted.filter(\"prediction == 1.0 AND truelabel == 1\").count())\n",
+    "fp = float(predicted.filter(\"prediction == 1.0 AND truelabel == 0\").count())\n",
+    "tn = float(predicted.filter(\"prediction == 0.0 AND truelabel == 0\").count())\n",
+    "fn = float(predicted.filter(\"prediction == 0.0 AND truelabel == 1\").count())\n",
+    "precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0\n",
+    "recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0\n",
+    "metrics = spark.createDataFrame([\n",
+    " (\"TP\", tp),\n",
+    " (\"FP\", fp),\n",
+    " (\"TN\", tn),\n",
+    " (\"FN\", fn),\n",
+    " (\"Precision\", precision),\n",
+    " (\"Recall\", recall)],[\"metric\", \"value\"])"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621330197,
+     "inputWidgets": {},
+     "nuid": "3de7525f-d4cf-4b9d-b91b-42fac814dfbe",
+     "showTitle": false,
+     "startTime": 1796621329912,
+     "submitTime": 1796621160873,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "outputs": [
+    {
+     "output_type": "stream",
+     "name": "stdout",
+     "output_type": "stream",
+     "text": [
+      "+---------+---------+\n|metric   |value    |\n+---------+---------+\n|TP       |0.0      |\n|FP       |0.0      |\n|TN       |5806718.0|\n|FN       |34451.0  |\n|Precision|0.0      |\n|Recall   |0.0      |\n+---------+---------+\n\n"
+     ]
+    }
+   ],
+   "source": [
+    "metrics.show(truncate=False)"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621345627,
+     "inputWidgets": {},
+     "nuid": "6ab081ad-f689-48e8-9dc0-0cdce0e1c6f8",
+     "showTitle": false,
+     "startTime": 1796621330211,
+     "submitTime": 1796621160890,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "outputs": [
+    {
+     "output_type": "stream",
+     "name": "stdout",
+     "output_type": "stream",
+     "text": [
+      "AUC =  0.9691294667705619\n"
+     ]
+    }
+   ],
+   "source": [
+    "evaluator = BinaryClassificationEvaluator(labelCol=\"trueLabel\", rawPredictionCol=\"rawPrediction\", metricName=\"areaUnderROC\")\n",
+    "auc = evaluator.evaluate(prediction)\n",
+    "print(\"AUC = \", auc)"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "inputWidgets": {},
+     "nuid": "f50cdc58-d362-4a49-94e0-3e80bc625677",
+     "showTitle": false,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "source": [
+    "### ## Use Cross Validation and TrainValidationSplit to evaluate data\n",
+    "You can use CrossValidator and TrainValidationSplit to select a setting based on validation ROC AUC. CrossValidator evaluates settings across folds, while TrainValidationSplit uses one internal training-and-validation split. First, you can create a Spark ML Pipeline containing FeatureHasher and Logistic Regression. This combines feature preparation and model training into one workflow."
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621345829,
+     "inputWidgets": {},
+     "nuid": "61baeeb7-74d5-4770-8c1b-f0415a3e881b",
+     "showTitle": false,
+     "startTime": 1796621345649,
+     "submitTime": 1796621160946,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "outputs": [],
+   "source": [
+    "from pyspark.ml import Pipeline"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621346045,
+     "inputWidgets": {},
+     "nuid": "678b4c4f-a6dd-4c72-8d7c-06f742012880",
+     "showTitle": true,
+     "startTime": 1796621345844,
+     "submitTime": 1796621160961,
+     "tableResultSettingsMap": {},
+     "title": "Cell 34"
+    }
+   },
+   "outputs": [],
+   "source": [
+    "# Cross-validation pipeline: use a fitted-estimator INSTANCE (not the class),\n",
+    "# and label on the raw \"Late\" column since CV fits on the raw train data\n",
+    "lr_cv = LogisticRegression(labelCol=\"Late\", featuresCol=\"features\", maxIter=15, regParam=0.5)\n",
+    "pipeline = Pipeline(stages=[assembler, lr_cv])"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {},
+     "inputWidgets": {},
+     "nuid": "81c6ba8f-de96-46b1-a8d4-4adc65158f3b",
+     "showTitle": false,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "source": [
+    "### CrossValidator"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621346552,
+     "inputWidgets": {},
+     "nuid": "bc28bdcb-d801-4986-afb6-137a61ad7861",
+     "showTitle": true,
+     "startTime": 1796621346061,
+     "submitTime": 1796621160975,
+     "tableResultSettingsMap": {},
+     "title": "Cell 35"
+    }
+   },
+   "outputs": [],
+   "source": [
+    "paramGrid = ParamGridBuilder().addGrid(lr_cv.regParam, [0.1, 0.5]).build()\n",
+    "cv = CrossValidator(estimator=pipeline,\n",
+    "                    evaluator=BinaryClassificationEvaluator(labelCol=\"Late\", rawPredictionCol=\"rawPrediction\", metricName=\"areaUnderROC\"),\n",
+    "                    estimatorParamMaps=paramGrid)"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621605110,
+     "inputWidgets": {},
+     "nuid": "b57804c5-4f8b-442a-bd63-7fb4f2310b2b",
+     "showTitle": false,
+     "startTime": 1796621346570,
+     "submitTime": 1796621160990,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "outputs": [],
+   "source": [
+    "import os\n",
+    "os.environ['SPARKML_TEMP_DFS_PATH'] = '/Volumes/workspace/default/cis5560/'\n",
+    "model = cv.fit(train)"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621609414,
+     "inputWidgets": {},
+     "nuid": "d99d2005-1600-46b6-b622-a960e3bd1419",
+     "showTitle": true,
+     "startTime": 1796621605135,
+     "submitTime": 1796621161005,
+     "tableResultSettingsMap": {},
+     "title": "prediction = model.transform(test)"
+    }
+   },
+   "outputs": [
+    {
+     "output_type": "stream",
+     "name": "stdout",
+     "output_type": "stream",
+     "text": [
+      "+--------------------+----------+----+\n|            features|prediction|Late|\n+--------------------+----------+----+\n|(262144,[24293,47...|       0.0|   0|\n|(262144,[24293,67...|       0.0|   0|\n|(262144,[24293,87...|       0.0|   0|\n|(262144,[24293,87...|       0.0|   0|\n|(262144,[24293,87...|       0.0|   0|\n|(262144,[24293,13...|       0.0|   0|\n|(262144,[24293,13...|       0.0|   0|\n|(262144,[24293,13...|       0.0|   0|\n|(262144,[24293,87...|       0.0|   0|\n|(262144,[24293,10...|       0.0|   0|\n+--------------------+----------+----+\nonly showing top 10 rows\n"
+     ]
+    }
+   ],
+   "source": [
+    "prediction = model.transform(test)\n",
+    "predicted = prediction.select(\"features\", \"prediction\", \"Late\")\n",
+    "predicted.show(10)"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621657167,
+     "inputWidgets": {},
+     "nuid": "7c4c5e2a-99fa-43c9-b530-26aa92ceaead",
+     "showTitle": true,
+     "startTime": 1796621609447,
+     "submitTime": 1796621161021,
+     "tableResultSettingsMap": {},
+     "title": "tp = float(predicted.filter(\"prediction == 1.0 AND truelabel…"
+    }
+   },
+   "outputs": [],
+   "source": [
+    "tp = float(predicted.filter(\"prediction == 1.0 AND Late == 1\").count())\n",
+    "fp = float(predicted.filter(\"prediction == 1.0 AND Late == 0\").count())\n",
+    "tn = float(predicted.filter(\"prediction == 0.0 AND Late == 0\").count())\n",
+    "fn = float(predicted.filter(\"prediction == 0.0 AND Late == 1\").count())\n",
+    "metrics = spark.createDataFrame([\n",
+    " (\"TP\", tp),\n",
+    " (\"FP\", fp),\n",
+    " (\"TN\", tn),\n",
+    " (\"FN\", fn),\n",
+    " (\"Precision\", tp / (tp + fp)),\n",
+    " (\"Recall\", tp / (tp + fn))],[\"metric\", \"value\"])"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621657468,
+     "inputWidgets": {},
+     "nuid": "335efb46-6fbc-415e-a8eb-a2c38ca6f021",
+     "showTitle": false,
+     "startTime": 1796621657187,
+     "submitTime": 1796621161038,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "outputs": [
+    {
+     "output_type": "stream",
+     "name": "stdout",
+     "output_type": "stream",
+     "text": [
+      "+---------+-------------------+\n|metric   |value              |\n+---------+-------------------+\n|TP       |2807.0             |\n|FP       |182.0              |\n|TN       |5806536.0          |\n|FN       |31644.0            |\n|Precision|0.9391100702576113 |\n|Recall   |0.08147804127601521|\n+---------+-------------------+\n\n"
+     ]
+    }
+   ],
+   "source": [
+    "metrics.show(truncate=False)"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {},
+     "inputWidgets": {},
+     "nuid": "ffc7ca29-75dd-46b8-97f3-9589025f70b5",
+     "showTitle": false,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "source": [
+    "### TrainValidationSplit"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621657668,
+     "inputWidgets": {},
+     "nuid": "c78dacb5-34d6-4b90-b867-f3a192430602",
+     "showTitle": false,
+     "startTime": 1796621657485,
+     "submitTime": 1796621161053,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "outputs": [],
+   "source": [
+    "TVB = TrainValidationSplit(estimator=pipeline,\n",
+    "                    evaluator=BinaryClassificationEvaluator(labelCol=\"Late\", rawPredictionCol=\"rawPrediction\", metricName=\"areaUnderROC\"),\n",
+    "                    estimatorParamMaps=paramGrid, trainRatio=0.8)"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621771374,
+     "inputWidgets": {},
+     "nuid": "ffad9797-9cb5-4062-b059-0af55c954a24",
+     "showTitle": false,
+     "startTime": 1796621657684,
+     "submitTime": 1796621161069,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "outputs": [],
+   "source": [
+    "model2 = TVB.fit(train)"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621775276,
+     "inputWidgets": {},
+     "nuid": "26d858b1-a060-4192-a648-8cbd613fdc35",
+     "showTitle": false,
+     "startTime": 1796621771394,
+     "submitTime": 1796621161085,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "outputs": [
+    {
+     "output_type": "stream",
+     "name": "stdout",
+     "output_type": "stream",
+     "text": [
+      "+--------------------+----------+----+\n|            features|prediction|Late|\n+--------------------+----------+----+\n|(262144,[24293,47...|       0.0|   0|\n|(262144,[24293,67...|       0.0|   0|\n|(262144,[24293,87...|       0.0|   0|\n|(262144,[24293,87...|       0.0|   0|\n|(262144,[24293,87...|       0.0|   0|\n|(262144,[24293,13...|       0.0|   0|\n|(262144,[24293,13...|       0.0|   0|\n|(262144,[24293,13...|       0.0|   0|\n|(262144,[24293,87...|       0.0|   0|\n|(262144,[24293,10...|       0.0|   0|\n+--------------------+----------+----+\nonly showing top 10 rows\n"
+     ]
+    }
+   ],
+   "source": [
+    "prediction2 = model2.transform(test)\n",
+    "predicted2 = prediction2.select(\"features\", \"prediction\", \"Late\")\n",
+    "predicted2.show(10)"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621821819,
+     "inputWidgets": {},
+     "nuid": "becc3ad6-cc1a-4853-bf0a-399171a51db3",
+     "showTitle": false,
+     "startTime": 1796621775303,
+     "submitTime": 1796621161101,
+     "tableResultSettingsMap": {},
+     "title": ""
+    }
+   },
+   "outputs": [],
+   "source": [
+    "tp2 = float(predicted2.filter(\"prediction == 1.0 AND Late == 1\").count())\n",
+    "fp2 = float(predicted2.filter(\"prediction == 1.0 AND Late == 0\").count())\n",
+    "tn2 = float(predicted2.filter(\"prediction == 0.0 AND Late == 0\").count())\n",
+    "fn2 = float(predicted2.filter(\"prediction == 0.0 AND Late == 1\").count())\n"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621822321,
+     "inputWidgets": {},
+     "nuid": "a5f586d4-3413-4a85-a23f-3fff9bcf7716",
+     "showTitle": true,
+     "startTime": 1796621821838,
+     "submitTime": 1796621161115,
+     "tableResultSettingsMap": {},
+     "title": "metrics.show(truncate=False)"
+    }
+   },
+   "outputs": [
+    {
+     "output_type": "stream",
+     "name": "stdout",
+     "output_type": "stream",
+     "text": [
+      "+---------+-------------------+\n|metric   |value              |\n+---------+-------------------+\n|TP       |2807.0             |\n|FP       |182.0              |\n|TN       |5806536.0          |\n|FN       |31644.0            |\n|Precision|0.9391100702576113 |\n|Recall   |0.08147804127601521|\n+---------+-------------------+\n\n"
+     ]
+    }
+   ],
+   "source": [
+    "metrics2 = spark.createDataFrame([\n",
+    " (\"TP\", tp2),\n",
+    " (\"FP\", fp2),\n",
+    " (\"TN\", tn2),\n",
+    " (\"FN\", fn2),\n",
+    " (\"Precision\", tp2 / (tp2 + fp2)),\n",
+    " (\"Recall\", tp2 / (tp2 + fn2))],[\"metric\", \"value\"])\n",
+    "metrics2.show(truncate=False)"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 0,
+   "metadata": {
+    "application/vnd.databricks.v1+cell": {
+     "cellMetadata": {
+      "byteLimit": 2048000,
+      "rowLimit": 10000
+     },
+     "finishTime": 1796621867471,
+     "inputWidgets": {},
+     "nuid": "90375c93-97c6-4900-afb3-bd9009a9a15e",
+     "showTitle": true,
+     "startTime": 1796621822334,
+     "submitTime": 1796621161128,
+     "tableResultSettingsMap": {},
+     "title": "evaluator = BinaryClassificationEvaluator(labelCol=\"trueLabe…"
+    }
+   },
+   "outputs": [
+    {
+     "output_type": "stream",
+     "name": "stdout",
+     "output_type": "stream",
+     "text": [
+      "CV test AUC: 0.971583567872074\nTVB test AUC: 0.9715842380037828\n"
+     ]
+    }
+   ],
+   "source": [
+    "evaluator = BinaryClassificationEvaluator(labelCol=\"Late\", rawPredictionCol=\"rawPrediction\", metricName=\"areaUnderROC\")\n",
+    "auc = evaluator.evaluate(prediction)\n",
+    "print(\"CV test AUC:\", evaluator.evaluate(prediction))\n",
+    "print(\"TVB test AUC:\", evaluator.evaluate(prediction2))"
+   ]
+  }
+ ],
+ "metadata": {
+  "application/vnd.databricks.v1+notebook": {
+   "computePreferences": null,
+   "dashboards": [],
+   "environmentMetadata": {
+    "base_environment": "",
+    "environment_version": "6"
+   },
+   "inputWidgetPreferences": null,
+   "language": "python",
+   "notebookMetadata": {
+    "mostRecentlyExecutedCommandWithImplicitDF": {
+     "commandId": 6858852481943752,
+     "dataframes": [
+      "_sqldf"
+     ]
+    },
+    "pythonIndentUnit": 4
+   },
+   "notebookName": "Python_Classification_db complants",
+   "widgets": {}
+  },
+  "kernelspec": {
+   "display_name": "Python 2 with Spark 2.1",
+   "language": "python",
+   "name": "python2-spark21"
+  },
+  "language_info": {
+   "name": "python"
+  },
+  "name": "Python_Regression_db",
+  "notebookId": 180176760298170
+ },
+ "nbformat": 4,
+ "nbformat_minor": 0
+}
